@@ -1,0 +1,5 @@
+{% extends "base.html" %}{% block title %}{{ b.name }}{% endblock %}
+{% block main %}<h1>{{ b.name }}</h1><p class="soft">{{ b.id }}{% if b.tax_id %}, tax ID {{ b.tax_id }}{% endif %}{% if b.address %}, {{ b.address }}{% endif %}</p>
+<h2>Submissions</h2><div class="scroll"><table class="list"><thead><tr><th>Submission</th><th>Broker</th><th>Received</th><th>Policy start</th><th class="n">Insured value</th><th>Now</th></tr></thead>
+{% for r in rows %}<tr><td><a href="/submissions/{{ r.id }}">{{ r.id }}</a></td><td>{{ r.broker_company }}</td><td>{{ r.received_at | when }}</td><td>{{ r.start_date | day if r.start_date }}</td><td class="n">{{ r.insured_value | money if r.insured_value }}</td><td>{{ r.what }}</td></tr>{% endfor %}</table></div>
+<h2>In the policy system</h2>{% include "records.html" %}{% endblock %}

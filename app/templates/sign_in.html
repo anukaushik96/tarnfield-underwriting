@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% block title %}Sign in{% endblock %}{% block width %}narrow{% endblock %}
+{% block main %}
+<p class="brand big">Tarnfield</p>
+<h1>Submission intake and triage</h1>
+<p>A demo with invented businesses. Pick who you want to be. You can switch at any time from the top of the page.</p>
+<form method="post" action="/sign-in" class="stack">
+  <fieldset class="people"><legend>Who are you?</legend>
+    {% for p in PEOPLE.values() %}
+    <label><input type="radio" name="person" value="{{ p.id }}" {% if loop.first %}checked{% endif %}><span><b>{{ p.name }}</b> {{ p.role }}<small>{{ p.does }}</small></span></label>
+    {% endfor %}
+  </fieldset>
+  {% if needs_password %}<label>Demo password <input type="password" name="password" required autocomplete="current-password"></label>{% endif %}
+  <div><button class="main">Sign in</button></div>
+</form>
+{% endblock %}

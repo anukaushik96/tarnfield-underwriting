@@ -1,0 +1,4 @@
+{% extends "base.html" %}{% block title %}Appetite guide{% endblock %}
+{% block main %}<h1>Appetite guide</h1><p>A demo version written for this project, because Tarnfield's own 22-page guide wasn't shared. The limits of $10M and $50M are Tarnfield's. Everything else is an assumption to check with them.</p>
+{% for section, rules in sections.items() %}<h2>{{ section }}</h2><div class="scroll"><table class="list guide"><thead><tr><th>Rule</th><th>What</th>{% if rules[0].id[0] == "I" %}<th>Property</th><th>Liability</th><th>Conditions</th>{% else %}<th>Result</th>{% endif %}<th>Source</th></tr></thead>
+{% for r in rules %}<tr id="{{ r.id }}"><td>{{ r.id }}</td><td>{{ r.what }}</td>{% if r.id[0] == "I" %}<td>{{ r.property }}</td><td>{{ r.liability }}</td><td>{{ r.conditions }}</td>{% else %}<td>{{ r.result }}</td>{% endif %}<td class="soft">{{ r.source }}</td></tr>{% endfor %}</table></div>{% endfor %}{% endblock %}

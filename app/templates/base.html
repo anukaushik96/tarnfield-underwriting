@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Submissions{% endblock %} | Tarnfield</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%230b4f8a'/><path d='M4 4h8v2H9v7H7V6H4z' fill='white'/></svg>">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body data-working='{% if me %}{{ working | tojson }}{% else %}[]{% endif %}' data-live="{% block live %}{% endblock %}">
+{% if me %}
+<header class="top">
+  <a class="brand" href="/">Tarnfield</a>
+  <nav aria-label="Main">
+    {% for url, name in [("/", "Queue"), ("/inbox", "Inbox"), ("/policy-system", "Policy system"), ("/guide", "Appetite guide"), ("/accuracy", "Accuracy")] %}
+    <a href="{{ url }}" {% if path == url %}aria-current="page"{% endif %}>{{ name }}</a>
+    {% endfor %}
+  </nav>
+  <form method="post" action="/sign-in" class="who">
+    <label for="person">Signed in as</label>
+    <select id="person" name="person" data-submit>
+      {% for p in PEOPLE.values() %}<option value="{{ p.id }}" {% if p.id == me.id %}selected{% endif %}>{{ p.name }}, {{ p.role }}</option>{% endfor %}
+    </select>
+    <noscript><button>Switch</button></noscript>
+  </form>
+</header>
+{% endif %}
+<main class="{% block width %}{% endblock %}">
+{% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
+{% block main %}{% endblock %}
+</main>
+<script src="/static/app.js" defer></script>
+</body>
+</html>

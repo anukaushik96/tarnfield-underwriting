@@ -1,0 +1,1420 @@
+[
+ {
+  "id": "A1",
+  "section": "Who can quote",
+  "group": "",
+  "what": "Total insured value up to $10M",
+  "result": "Underwriter",
+  "source": "Dana"
+ },
+ {
+  "id": "A2",
+  "section": "Who can quote",
+  "group": "",
+  "what": "Over $10M, up to $50M",
+  "result": "Senior underwriter",
+  "source": "Dana"
+ },
+ {
+  "id": "A3",
+  "section": "Who can quote",
+  "group": "",
+  "what": "Over $50M",
+  "result": "Chief Underwriting Officer",
+  "source": "Dana"
+ },
+ {
+  "id": "A4",
+  "section": "Who can quote",
+  "group": "",
+  "what": "Any exception to this guide",
+  "result": "Referred, whatever the value",
+  "source": "Dana"
+ },
+ {
+  "id": "A5",
+  "section": "Who can quote",
+  "group": "",
+  "what": "A referral under A4",
+  "result": "One level above the person who could normally quote it",
+  "source": "Assumed"
+ },
+ {
+  "id": "A6",
+  "section": "Who can quote",
+  "group": "",
+  "what": "How total insured value is counted",
+  "result": "Buildings, contents and business income, added across all locations",
+  "source": "Assumed"
+ },
+ {
+  "id": "A7",
+  "section": "Who can quote",
+  "group": "",
+  "what": "Decline recommended",
+  "result": "The person with authority for that value confirms or overrides it, with a reason",
+  "source": "Assumed"
+ },
+ {
+  "id": "I1",
+  "section": "Industries",
+  "group": "Offices and services",
+  "what": "Accountants, lawyers, consultants, marketing (5411, 5412, 5416, 5418)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "",
+  "source": "QBE, Zurich, Hartford"
+ },
+ {
+  "id": "I2",
+  "section": "Industries",
+  "group": "Offices and services",
+  "what": "Architects and engineers (5413)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "Refer if they also build or manage construction",
+  "source": "QBE, Zurich; EMC lists them"
+ },
+ {
+  "id": "I3",
+  "section": "Industries",
+  "group": "Offices and services",
+  "what": "Software and IT services (5415)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "Refer if the software controls aircraft, vehicles or safety systems",
+  "source": "Hartford, Zurich"
+ },
+ {
+  "id": "I4",
+  "section": "Industries",
+  "group": "Offices and services",
+  "what": "Banks, insurers, investment advisers (522–524)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "",
+  "source": "QBE, Hartford, Zurich"
+ },
+ {
+  "id": "I5",
+  "section": "Industries",
+  "group": "Offices and services",
+  "what": "Medical and dental offices (6211–6213)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "Refer if surgery or general anesthesia takes place on site. Malpractice is not covered",
+  "source": "Hartford, Zurich"
+ },
+ {
+  "id": "I6",
+  "section": "Industries",
+  "group": "Offices and services",
+  "what": "Hair and beauty salons (81211)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "Refer tanning, tattooing or medical spa treatments",
+  "source": "Assumed"
+ },
+ {
+  "id": "I7",
+  "section": "Industries",
+  "group": "Offices and services",
+  "what": "Commercial cleaning (56172)",
+  "property": "Accept",
+  "liability": "Refer",
+  "conditions": "Check snow removal and exterior work at height",
+  "source": "AXIS accepts; QBE restricted it in 2019, lists it in 2023"
+ },
+ {
+  "id": "I8",
+  "section": "Industries",
+  "group": "Offices and services",
+  "what": "Landscaping (56173)",
+  "property": "Accept",
+  "liability": "Refer",
+  "conditions": "Check tree removal and snow work",
+  "source": "AXIS accepts; QBE restricted it in 2019, lists it in 2023"
+ },
+ {
+  "id": "I9",
+  "section": "Industries",
+  "group": "Offices and services",
+  "what": "Auto repair (8111)",
+  "property": "Refer",
+  "liability": "Refer",
+  "conditions": "Check spray painting and fuel storage",
+  "source": "QBE restricts; EMC lists it"
+ },
+ {
+  "id": "I10",
+  "section": "Industries",
+  "group": "Offices and services",
+  "what": "Fitness centers (71394)",
+  "property": "Refer",
+  "liability": "Refer",
+  "conditions": "",
+  "source": "Assumed"
+ },
+ {
+  "id": "I11",
+  "section": "Industries",
+  "group": "Offices and services",
+  "what": "Dry cleaners that clean on site (81232)",
+  "property": "Refer",
+  "liability": "Refer",
+  "conditions": "Check solvents used",
+  "source": "Assumed; EMC lists them, rating not readable"
+ },
+ {
+  "id": "I12",
+  "section": "Industries",
+  "group": "Offices and services",
+  "what": "Child day care (6244)",
+  "property": "Refer",
+  "liability": "Decline",
+  "conditions": "",
+  "source": "Assumed"
+ },
+ {
+  "id": "I13",
+  "section": "Industries",
+  "group": "Offices and services",
+  "what": "Private schools and colleges (611)",
+  "property": "Accept",
+  "liability": "Refer",
+  "conditions": "",
+  "source": "Hartford accepts both; AXIS accepts property. Caution on liability is assumed"
+ },
+ {
+  "id": "I14",
+  "section": "Industries",
+  "group": "Offices and services",
+  "what": "Museums, libraries, religious organizations (712, 8131)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "Refer religious organizations",
+  "source": "Hartford, Zurich"
+ },
+ {
+  "id": "I15",
+  "section": "Industries",
+  "group": "Offices and services",
+  "what": "Hospitals and nursing homes (622, 623)",
+  "property": "Decline",
+  "liability": "Decline",
+  "conditions": "Exception: nursing homes are Refer for property",
+  "source": "Hartford excludes hospitals and accepts nursing homes for property only; QBE targets some"
+ },
+ {
+  "id": "I16",
+  "section": "Industries",
+  "group": "Offices and services",
+  "what": "Temporary staffing (56132)",
+  "property": "Decline",
+  "liability": "Decline",
+  "conditions": "",
+  "source": "QBE"
+ },
+ {
+  "id": "I17",
+  "section": "Industries",
+  "group": "Property owners and storage",
+  "what": "Owners of offices, shops or light industrial buildings (53112)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "At least 80% occupied. Rate by the riskiest tenant",
+  "source": "Zurich, Hartford, QBE. The 80% is assumed"
+ },
+ {
+  "id": "I18",
+  "section": "Industries",
+  "group": "Property owners and storage",
+  "what": "General warehousing (4931)",
+  "property": "Accept",
+  "liability": "Refer",
+  "conditions": "Check whose goods are stored",
+  "source": "QBE and AXIS accept. Caution on liability is assumed"
+ },
+ {
+  "id": "I19",
+  "section": "Industries",
+  "group": "Property owners and storage",
+  "what": "Cold storage (49312)",
+  "property": "Refer",
+  "liability": "Accept",
+  "conditions": "Check refrigerant and insulation type",
+  "source": "QBE; EMC lists it. Caution on property is assumed"
+ },
+ {
+  "id": "I20",
+  "section": "Industries",
+  "group": "Property owners and storage",
+  "what": "Self-storage (53113)",
+  "property": "Refer",
+  "liability": "Refer",
+  "conditions": "",
+  "source": "QBE targets it. Caution is assumed"
+ },
+ {
+  "id": "I21",
+  "section": "Industries",
+  "group": "Property owners and storage",
+  "what": "Apartments and residential condos (53111)",
+  "property": "Refer",
+  "liability": "Refer",
+  "conditions": "",
+  "source": "Hartford excludes apartments and accepts condos for property; QBE targets luxury ones"
+ },
+ {
+  "id": "I22",
+  "section": "Industries",
+  "group": "Retail",
+  "what": "Clothing, shoes, accessories (4581, 4582)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "",
+  "source": "QBE, Zurich, AXIS"
+ },
+ {
+  "id": "I23",
+  "section": "Industries",
+  "group": "Retail",
+  "what": "Furniture and home goods (4491)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "Refer baby furniture",
+  "source": "QBE, Zurich, AXIS"
+ },
+ {
+  "id": "I24",
+  "section": "Industries",
+  "group": "Retail",
+  "what": "Electronics and appliances (4492)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "See G14 on installation",
+  "source": "QBE, Zurich, AXIS"
+ },
+ {
+  "id": "I25",
+  "section": "Industries",
+  "group": "Retail",
+  "what": "Hardware, garden, home improvement (444)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "No firearms or ammunition",
+  "source": "AXIS; EMC lists them. QBE excludes firearms"
+ },
+ {
+  "id": "I26",
+  "section": "Industries",
+  "group": "Retail",
+  "what": "Groceries and specialty food (4451, 4452)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "Refer if fuel is sold",
+  "source": "QBE; EMC lists them"
+ },
+ {
+  "id": "I27",
+  "section": "Industries",
+  "group": "Retail",
+  "what": "Sporting goods, toys, books, gifts, office supplies (4591, 4592, 4594)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "No firearms or ammunition",
+  "source": "QBE, AXIS. QBE excludes firearms"
+ },
+ {
+  "id": "I28",
+  "section": "Industries",
+  "group": "Retail",
+  "what": "Department and general stores (455)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "",
+  "source": "QBE, AXIS"
+ },
+ {
+  "id": "I29",
+  "section": "Industries",
+  "group": "Retail",
+  "what": "Jewelry (45831)",
+  "property": "Refer",
+  "liability": "Accept",
+  "conditions": "Central station alarm needed",
+  "source": "Assumed"
+ },
+ {
+  "id": "I30",
+  "section": "Industries",
+  "group": "Retail",
+  "what": "Pharmacies (4561)",
+  "property": "Accept",
+  "liability": "Refer",
+  "conditions": "Check whether medicines are mixed on site",
+  "source": "Assumed; EMC lists them, rating not readable"
+ },
+ {
+  "id": "I31",
+  "section": "Industries",
+  "group": "Retail",
+  "what": "Liquor stores (4453)",
+  "property": "Refer",
+  "liability": "Refer",
+  "conditions": "Central station alarm. No check cashing",
+  "source": "QBE targets them. Caution is assumed"
+ },
+ {
+  "id": "I32",
+  "section": "Industries",
+  "group": "Retail",
+  "what": "Convenience stores and gas stations (4571)",
+  "property": "Refer",
+  "liability": "Refer",
+  "conditions": "Central station alarm. Check fuel tanks",
+  "source": "QBE targets convenience stores and restricts fuel"
+ },
+ {
+  "id": "I33",
+  "section": "Industries",
+  "group": "Retail",
+  "what": "Car, boat and RV dealers (441)",
+  "property": "Refer",
+  "liability": "Refer",
+  "conditions": "",
+  "source": "QBE restricts"
+ },
+ {
+  "id": "I34",
+  "section": "Industries",
+  "group": "Retail",
+  "what": "Tobacco, vape and cannabis shops (459991 and others)",
+  "property": "Decline",
+  "liability": "Decline",
+  "conditions": "",
+  "source": "QBE"
+ },
+ {
+  "id": "I35",
+  "section": "Industries",
+  "group": "Retail",
+  "what": "Firearms and ammunition sellers (part of 45911)",
+  "property": "Decline",
+  "liability": "Decline",
+  "conditions": "",
+  "source": "QBE"
+ },
+ {
+  "id": "I36",
+  "section": "Industries",
+  "group": "Wholesale and distribution",
+  "what": "Furniture, electrical, hardware, plumbing, heating (4232, 4236, 4237)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "",
+  "source": "QBE, Hartford"
+ },
+ {
+  "id": "I37",
+  "section": "Industries",
+  "group": "Wholesale and distribution",
+  "what": "Commercial equipment and machinery (4234, 4238)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "Refer rented or used equipment",
+  "source": "QBE, Hartford, Zurich"
+ },
+ {
+  "id": "I38",
+  "section": "Industries",
+  "group": "Wholesale and distribution",
+  "what": "Clothing, paper, office supplies (4241, 4243)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "",
+  "source": "QBE, Hartford"
+ },
+ {
+  "id": "I39",
+  "section": "Industries",
+  "group": "Wholesale and distribution",
+  "what": "Groceries and food (4244)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "Refrigeration under a maintenance contract",
+  "source": "QBE; EMC lists it"
+ },
+ {
+  "id": "I40",
+  "section": "Industries",
+  "group": "Wholesale and distribution",
+  "what": "Beer, wine and spirits (4248)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "",
+  "source": "QBE, Hartford, Zurich"
+ },
+ {
+  "id": "I41",
+  "section": "Industries",
+  "group": "Wholesale and distribution",
+  "what": "Lumber and building materials (4233)",
+  "property": "Accept",
+  "liability": "Refer",
+  "conditions": "Check for structural products",
+  "source": "QBE targets it. Caution on liability is assumed"
+ },
+ {
+  "id": "I42",
+  "section": "Industries",
+  "group": "Wholesale and distribution",
+  "what": "Auto parts (4231)",
+  "property": "Accept",
+  "liability": "Refer",
+  "conditions": "Refer tires. Decline brakes, steering and airbags",
+  "source": "QBE, Hartford, Zurich; AXIS takes only non-critical parts"
+ },
+ {
+  "id": "I43",
+  "section": "Industries",
+  "group": "Wholesale and distribution",
+  "what": "Medical supplies (42345)",
+  "property": "Accept",
+  "liability": "Refer",
+  "conditions": "",
+  "source": "QBE targets it. Caution on liability is assumed"
+ },
+ {
+  "id": "I44",
+  "section": "Industries",
+  "group": "Wholesale and distribution",
+  "what": "Chemicals (4246)",
+  "property": "Refer",
+  "liability": "Refer",
+  "conditions": "",
+  "source": "Assumed; EMC lists it, rating not readable"
+ },
+ {
+  "id": "I45",
+  "section": "Industries",
+  "group": "Wholesale and distribution",
+  "what": "Fuel (4247)",
+  "property": "Refer",
+  "liability": "Refer",
+  "conditions": "",
+  "source": "Assumed; QBE restricts fuel sellers"
+ },
+ {
+  "id": "I46",
+  "section": "Industries",
+  "group": "Wholesale and distribution",
+  "what": "Scrap and recycling (42393, 56292)",
+  "property": "Decline",
+  "liability": "Decline",
+  "conditions": "",
+  "source": "EMC; AXIS for property"
+ },
+ {
+  "id": "I47",
+  "section": "Industries",
+  "group": "Wholesale and distribution",
+  "what": "Fireworks (part of 42392) and explosives",
+  "property": "Decline",
+  "liability": "Decline",
+  "conditions": "",
+  "source": "Assumed"
+ },
+ {
+  "id": "I48",
+  "section": "Industries",
+  "group": "Manufacturing",
+  "what": "Metal products and machine shops (332)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "Check what the parts are used in",
+  "source": "EMC, QBE, Hartford, Zurich"
+ },
+ {
+  "id": "I49",
+  "section": "Industries",
+  "group": "Manufacturing",
+  "what": "Machinery (333)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "Refer lifts and elevators",
+  "source": "QBE, Hartford, Zurich, AXIS; EMC excludes elevator parts"
+ },
+ {
+  "id": "I50",
+  "section": "Industries",
+  "group": "Manufacturing",
+  "what": "Electrical and electronic goods (334, 335)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "",
+  "source": "EMC, Hartford, AXIS"
+ },
+ {
+  "id": "I51",
+  "section": "Industries",
+  "group": "Manufacturing",
+  "what": "Food: dry, baked or frozen (311)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "Refer meat and seafood",
+  "source": "EMC, Hartford, AXIS; QBE limits meat and seafood"
+ },
+ {
+  "id": "I52",
+  "section": "Industries",
+  "group": "Manufacturing",
+  "what": "Soft drinks, breweries, wineries (3121)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "",
+  "source": "EMC, AXIS"
+ },
+ {
+  "id": "I53",
+  "section": "Industries",
+  "group": "Manufacturing",
+  "what": "Printing (3231)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "",
+  "source": "QBE, Zurich"
+ },
+ {
+  "id": "I54",
+  "section": "Industries",
+  "group": "Manufacturing",
+  "what": "Clothing and textiles (313–315)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "Sprinklers required, see B16",
+  "source": "QBE, Hartford, AXIS; EMC on sprinklers"
+ },
+ {
+  "id": "I55",
+  "section": "Industries",
+  "group": "Manufacturing",
+  "what": "Metal furniture and fixtures (337)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "",
+  "source": "EMC, AXIS"
+ },
+ {
+  "id": "I56",
+  "section": "Industries",
+  "group": "Manufacturing",
+  "what": "Plastics and rubber (326)",
+  "property": "Accept",
+  "liability": "Accept",
+  "conditions": "Sprinklers required, see B16. Refer foam",
+  "source": "EMC, QBE, Hartford, Zurich"
+ },
+ {
+  "id": "I57",
+  "section": "Industries",
+  "group": "Manufacturing",
+  "what": "Paper and packaging (322)",
+  "property": "Refer",
+  "liability": "Accept",
+  "conditions": "",
+  "source": "Hartford and Zurich accept; EMC won’t insure property for corrugated boxes"
+ },
+ {
+  "id": "I58",
+  "section": "Industries",
+  "group": "Manufacturing",
+  "what": "Signs (33995)",
+  "property": "Accept",
+  "liability": "Refer",
+  "conditions": "Check installation at height",
+  "source": "Assumed; EMC lists them, rating not readable"
+ },
+ {
+  "id": "I59",
+  "section": "Industries",
+  "group": "Manufacturing",
+  "what": "Wood products and wood furniture (321, 337)",
+  "property": "Refer",
+  "liability": "Refer",
+  "conditions": "Sprinklers and dust collection required, see B16. Decline sawmills",
+  "source": "Hartford, QBE and EMC accept; AXIS excludes it for property. Sawmill rule is assumed"
+ },
+ {
+  "id": "I60",
+  "section": "Industries",
+  "group": "Manufacturing",
+  "what": "Foundries and electroplating (3315, 332813)",
+  "property": "Refer",
+  "liability": "Refer",
+  "conditions": "",
+  "source": "Assumed; EMC lists plating, rating not readable"
+ },
+ {
+  "id": "I61",
+  "section": "Industries",
+  "group": "Manufacturing",
+  "what": "Toys and sports equipment (33992, 33993)",
+  "property": "Refer",
+  "liability": "Refer",
+  "conditions": "Decline helmets and protective gear",
+  "source": "AXIS accepts; QBE limits toys; EMC excludes safety equipment"
+ },
+ {
+  "id": "I62",
+  "section": "Industries",
+  "group": "Manufacturing",
+  "what": "Chemicals, paints, cosmetics (325)",
+  "property": "Refer",
+  "liability": "Refer",
+  "conditions": "",
+  "source": "QBE targets some; Hartford accepts cosmetics"
+ },
+ {
+  "id": "I63",
+  "section": "Industries",
+  "group": "Manufacturing",
+  "what": "Aircraft, military, vehicle safety and medical device parts",
+  "property": "Decline",
+  "liability": "Decline",
+  "conditions": "Exception: medical devices that stay outside the body are Refer",
+  "source": "EMC. QBE restricts invasive devices; Hartford accepts medical devices"
+ },
+ {
+  "id": "I64",
+  "section": "Industries",
+  "group": "Manufacturing",
+  "what": "Baby and children’s products",
+  "property": "Decline",
+  "liability": "Decline",
+  "conditions": "",
+  "source": "EMC; QBE limits them"
+ },
+ {
+  "id": "I65",
+  "section": "Industries",
+  "group": "Manufacturing",
+  "what": "Firearms, ammunition, tobacco and cannabis products",
+  "property": "Decline",
+  "liability": "Decline",
+  "conditions": "",
+  "source": "EMC"
+ },
+ {
+  "id": "I66",
+  "section": "Industries",
+  "group": "Manufacturing",
+  "what": "Explosives and oil refining (32592, 32411)",
+  "property": "Decline",
+  "liability": "Decline",
+  "conditions": "",
+  "source": "Assumed; EMC excludes oil and gas products"
+ },
+ {
+  "id": "I67",
+  "section": "Industries",
+  "group": "Hospitality and entertainment",
+  "what": "Restaurants (7225)",
+  "property": "Refer",
+  "liability": "Refer",
+  "conditions": "See B17, B18 and G9 to G11",
+  "source": "QBE, AXIS and Zurich target them; QBE is selective. Caution is assumed"
+ },
+ {
+  "id": "I68",
+  "section": "Industries",
+  "group": "Hospitality and entertainment",
+  "what": "Caterers (72232)",
+  "property": "Refer",
+  "liability": "Refer",
+  "conditions": "See B17 and G9",
+  "source": "QBE targets them. Caution is assumed"
+ },
+ {
+  "id": "I69",
+  "section": "Industries",
+  "group": "Hospitality and entertainment",
+  "what": "Hotels and motels (72111)",
+  "property": "Refer",
+  "liability": "Refer",
+  "conditions": "At least 60% occupied. Sprinklers preferred",
+  "source": "Zurich and AXIS accept; QBE is selective and prefers sprinklers. The 60% is assumed"
+ },
+ {
+  "id": "I70",
+  "section": "Industries",
+  "group": "Hospitality and entertainment",
+  "what": "Bars and nightclubs (72241)",
+  "property": "Decline",
+  "liability": "Decline",
+  "conditions": "",
+  "source": "QBE restricts"
+ },
+ {
+  "id": "I71",
+  "section": "Industries",
+  "group": "Hospitality and entertainment",
+  "what": "Casinos and amusement parks (7131, 7132)",
+  "property": "Decline",
+  "liability": "Decline",
+  "conditions": "",
+  "source": "Assumed; QBE is selective on casinos"
+ },
+ {
+  "id": "I72",
+  "section": "Industries",
+  "group": "Hospitality and entertainment",
+  "what": "Concert venues and event promoters (7113)",
+  "property": "Refer",
+  "liability": "Refer",
+  "conditions": "Check crowd size, security and alcohol sales",
+  "source": "Hartford accepts. Caution is assumed"
+ },
+ {
+  "id": "I73",
+  "section": "Industries",
+  "group": "Contractors",
+  "what": "Painting, flooring, drywall, finish carpentry (2383)",
+  "property": "Refer",
+  "liability": "Refer",
+  "conditions": "See G5 to G8",
+  "source": "QBE, Hartford and AXIS accept. Caution is assumed"
+ },
+ {
+  "id": "I74",
+  "section": "Industries",
+  "group": "Contractors",
+  "what": "Electrical, plumbing, heating (2382)",
+  "property": "Refer",
+  "liability": "Refer",
+  "conditions": "Check high voltage and gas work",
+  "source": "QBE, Hartford and AXIS accept. Caution is assumed"
+ },
+ {
+  "id": "I75",
+  "section": "Industries",
+  "group": "Contractors",
+  "what": "Concrete and masonry (23811, 23814)",
+  "property": "Refer",
+  "liability": "Refer",
+  "conditions": "Check foundation work",
+  "source": "QBE, Hartford and AXIS accept. Caution is assumed"
+ },
+ {
+  "id": "I76",
+  "section": "Industries",
+  "group": "Contractors",
+  "what": "Excavation and site work (23891, except demolition)",
+  "property": "Refer",
+  "liability": "Refer",
+  "conditions": "Check work near buried utilities",
+  "source": "Hartford accepts; QBE restricts some"
+ },
+ {
+  "id": "I77",
+  "section": "Industries",
+  "group": "Contractors",
+  "what": "Commercial general contractors (2362)",
+  "property": "Refer",
+  "liability": "Refer",
+  "conditions": "See G5 and G6",
+  "source": "QBE, Hartford and AXIS accept. Caution is assumed"
+ },
+ {
+  "id": "I78",
+  "section": "Industries",
+  "group": "Contractors",
+  "what": "Roofing (23816)",
+  "property": "Refer",
+  "liability": "Refer",
+  "conditions": "Check height and hot work, such as torches",
+  "source": "AXIS accepts; QBE excluded it in 2019, lists it in 2023"
+ },
+ {
+  "id": "I79",
+  "section": "Industries",
+  "group": "Contractors",
+  "what": "Homebuilders (2361)",
+  "property": "Decline",
+  "liability": "Decline",
+  "conditions": "",
+  "source": "QBE"
+ },
+ {
+  "id": "I80",
+  "section": "Industries",
+  "group": "Contractors",
+  "what": "Demolition, structural steel, bridge, tunnel and street work",
+  "property": "Decline",
+  "liability": "Decline",
+  "conditions": "",
+  "source": "QBE; Hartford accepts steel work"
+ },
+ {
+  "id": "I81",
+  "section": "Industries",
+  "group": "Everything else",
+  "what": "Any business not listed, such as farming, mining, utilities or transport",
+  "property": "Refer",
+  "liability": "Refer",
+  "conditions": "",
+  "source": "Assumed"
+ },
+ {
+  "id": "B1",
+  "section": "Buildings",
+  "group": "",
+  "what": "Masonry, metal or concrete construction (classes 2 to 6)",
+  "result": "Accept",
+  "source": "IRMI for the classes; rating assumed"
+ },
+ {
+  "id": "B2",
+  "section": "Buildings",
+  "group": "",
+  "what": "Wood frame (class 1)",
+  "result": "Refer",
+  "source": "QBE limits frame; IRMI for the class"
+ },
+ {
+  "id": "B3",
+  "section": "Buildings",
+  "group": "",
+  "what": "Frame restaurant over $2M without sprinklers",
+  "result": "Decline",
+  "source": "QBE prefers or requires sprinklers. The $2M is assumed"
+ },
+ {
+  "id": "B4",
+  "section": "Buildings",
+  "group": "",
+  "what": "More than six stories",
+  "result": "Refer",
+  "source": "Assumed"
+ },
+ {
+  "id": "B5",
+  "section": "Buildings",
+  "group": "",
+  "what": "Wood shingle roof, or foam-backed stucco on an unsprinklered multi-story frame building",
+  "result": "Decline",
+  "source": "Assumed"
+ },
+ {
+  "id": "B6",
+  "section": "Buildings",
+  "group": "",
+  "what": "Up to 30 years old",
+  "result": "Accept",
+  "source": "Assumed"
+ },
+ {
+  "id": "B7",
+  "section": "Buildings",
+  "group": "",
+  "what": "Over 30 years old, with wiring, plumbing and heating all updated in the last 30 years",
+  "result": "Accept",
+  "source": "Assumed"
+ },
+ {
+  "id": "B8",
+  "section": "Buildings",
+  "group": "",
+  "what": "Over 30 years old, without those updates",
+  "result": "Refer",
+  "source": "Assumed"
+ },
+ {
+  "id": "B9",
+  "section": "Buildings",
+  "group": "",
+  "what": "Over 100 years old",
+  "result": "Refer",
+  "source": "Assumed"
+ },
+ {
+  "id": "B10",
+  "section": "Buildings",
+  "group": "",
+  "what": "Roof older than 20 years (asphalt or built-up), 40 (metal) or 50 (clay tile)",
+  "result": "Refer",
+  "source": "Assumed"
+ },
+ {
+  "id": "B11",
+  "section": "Buildings",
+  "group": "",
+  "what": "Knob-and-tube wiring, an early 1900s type",
+  "result": "Decline",
+  "source": "Assumed"
+ },
+ {
+  "id": "B12",
+  "section": "Buildings",
+  "group": "",
+  "what": "Aluminum wiring, or Federal Pacific or Zinsco electrical panels",
+  "result": "Refer, and ask for proof of replacement",
+  "source": "Assumed"
+ },
+ {
+  "id": "B13",
+  "section": "Buildings",
+  "group": "",
+  "what": "Fire protection grade 1 to 8",
+  "result": "Accept",
+  "source": "EMC, for manufacturers; Texas Department of Insurance for the grades"
+ },
+ {
+  "id": "B14",
+  "section": "Buildings",
+  "group": "",
+  "what": "Fire protection grade 9",
+  "result": "Refer",
+  "source": "EMC excludes it for manufacturers. Refer is our judgment"
+ },
+ {
+  "id": "B15",
+  "section": "Buildings",
+  "group": "",
+  "what": "Fire protection grade 10",
+  "result": "Decline",
+  "source": "EMC, for manufacturers"
+ },
+ {
+  "id": "B16",
+  "section": "Buildings",
+  "group": "",
+  "what": "Wood, plastics or textile manufacturing without sprinklers",
+  "result": "Decline",
+  "source": "EMC"
+ },
+ {
+  "id": "B17",
+  "section": "Buildings",
+  "group": "",
+  "what": "Grease-producing cooking without an automatic extinguishing system, or without a cleaning contract (every 3 months for heavy cooking, otherwise 6)",
+  "result": "Decline",
+  "source": "Cleaning intervals from the NFPA 96 fire standard; rating assumed"
+ },
+ {
+  "id": "B18",
+  "section": "Buildings",
+  "group": "",
+  "what": "Wood or charcoal cooking, except pizza ovens",
+  "result": "Refer",
+  "source": "NFPA 96 calls for monthly checks; rating assumed"
+ },
+ {
+  "id": "B19",
+  "section": "Buildings",
+  "group": "",
+  "what": "More than 30% vacant",
+  "result": "Refer",
+  "source": "Assumed; QBE limits vacancy, AXIS accepts some vacant buildings"
+ },
+ {
+  "id": "B20",
+  "section": "Buildings",
+  "group": "",
+  "what": "Less than 31% in use, or empty for more than 60 days",
+  "result": "Decline",
+  "source": "IRMI, on the standard policy’s vacancy test"
+ },
+ {
+  "id": "B21",
+  "section": "Buildings",
+  "group": "",
+  "what": "Condemned, or under structural renovation",
+  "result": "Decline",
+  "source": "AXIS excludes buildings under construction; condemned is assumed"
+ },
+ {
+  "id": "B22",
+  "section": "Buildings",
+  "group": "",
+  "what": "Values below full rebuilding cost",
+  "result": "Refer",
+  "source": "Assumed"
+ },
+ {
+  "id": "B23",
+  "section": "Buildings",
+  "group": "",
+  "what": "Stock over $500K in a shop with no central station burglar alarm",
+  "result": "Refer",
+  "source": "Assumed"
+ },
+ {
+  "id": "L1",
+  "section": "Locations",
+  "group": "",
+  "what": "The 48 contiguous states and Washington, DC",
+  "result": "Accept",
+  "source": "Assumed"
+ },
+ {
+  "id": "L2",
+  "section": "Locations",
+  "group": "",
+  "what": "Alaska, Hawaii, US territories, or outside the US",
+  "result": "Decline",
+  "source": "Assumed"
+ },
+ {
+  "id": "L3",
+  "section": "Locations",
+  "group": "",
+  "what": "A coastal county in the highest wind tier (Tier 1), including all of Florida",
+  "result": "Refer",
+  "source": "National Equity Fund’s county list"
+ },
+ {
+  "id": "L4",
+  "section": "Locations",
+  "group": "",
+  "what": "Frame building within two miles of the Gulf or Atlantic coast",
+  "result": "Decline",
+  "source": "Assumed"
+ },
+ {
+  "id": "L5",
+  "section": "Locations",
+  "group": "",
+  "what": "FEMA flood zone starting with A or V, with at least a 1% chance of flooding each year",
+  "result": "Refer",
+  "source": "FEMA"
+ },
+ {
+  "id": "L6",
+  "section": "Locations",
+  "group": "",
+  "what": "FEMA zone B, C or X",
+  "result": "Accept, and note the zone",
+  "source": "FEMA"
+ },
+ {
+  "id": "L7",
+  "section": "Locations",
+  "group": "",
+  "what": "High or very high wildfire hazard",
+  "result": "Refer",
+  "source": "US Forest Service classes; rating assumed"
+ },
+ {
+  "id": "L8",
+  "section": "Locations",
+  "group": "",
+  "what": "Earthquake cover requested",
+  "result": "Refer",
+  "source": "USGS: nearly 75% of the US could see damaging shaking"
+ },
+ {
+  "id": "L9",
+  "section": "Locations",
+  "group": "",
+  "what": "The address can’t be matched to a map",
+  "result": "Hold",
+  "source": "Assumed"
+ },
+ {
+  "id": "G1",
+  "section": "Liability",
+  "group": "",
+  "what": "At least three years in business",
+  "result": "Accept",
+  "source": "EMC, for manufacturers"
+ },
+ {
+  "id": "G2",
+  "section": "Liability",
+  "group": "",
+  "what": "Under three years, but the managers have five years’ experience in the same trade",
+  "result": "Refer",
+  "source": "EMC, for manufacturers"
+ },
+ {
+  "id": "G3",
+  "section": "Liability",
+  "group": "",
+  "what": "Under three years, without that experience",
+  "result": "Decline",
+  "source": "EMC, for manufacturers"
+ },
+ {
+  "id": "G4",
+  "section": "Liability",
+  "group": "",
+  "what": "Limits requested above $2M per claim or $4M per year",
+  "result": "Refer",
+  "source": "AXA XL offers up to this"
+ },
+ {
+  "id": "G5",
+  "section": "Liability",
+  "group": "",
+  "what": "More than 25% of sales subcontracted",
+  "result": "Refer",
+  "source": "Assumed; QBE wants strong subcontractor contracts"
+ },
+ {
+  "id": "G6",
+  "section": "Liability",
+  "group": "",
+  "what": "Subcontractors used without proof that they are insured to at least the same limit",
+  "result": "Decline",
+  "source": "Assumed; QBE wants strong subcontractor contracts"
+ },
+ {
+  "id": "G7",
+  "section": "Liability",
+  "group": "",
+  "what": "Work above three stories",
+  "result": "Refer",
+  "source": "QBE excludes it in 2023"
+ },
+ {
+  "id": "G8",
+  "section": "Liability",
+  "group": "",
+  "what": "Housing developments of more than eight homes",
+  "result": "Decline",
+  "source": "Assumed; QBE excludes homebuilders"
+ },
+ {
+  "id": "G9",
+  "section": "Liability",
+  "group": "",
+  "what": "Alcohol share of sales: up to 30%, 30% to 50%, over 50%",
+  "result": "Accept, Refer, Decline",
+  "source": "Assumed; QBE restricts bars"
+ },
+ {
+  "id": "G10",
+  "section": "Liability",
+  "group": "",
+  "what": "Open to the public past midnight",
+  "result": "Refer",
+  "source": "Assumed"
+ },
+ {
+  "id": "G11",
+  "section": "Liability",
+  "group": "",
+  "what": "A restaurant with a dance floor, or with live entertainment as its main draw",
+  "result": "Decline",
+  "source": "Assumed"
+ },
+ {
+  "id": "G12",
+  "section": "Liability",
+  "group": "",
+  "what": "Products or parts imported directly from abroad",
+  "result": "Refer",
+  "source": "Assumed"
+ },
+ {
+  "id": "G13",
+  "section": "Liability",
+  "group": "",
+  "what": "Recalled or discontinued products",
+  "result": "Refer",
+  "source": "Assumed"
+ },
+ {
+  "id": "G14",
+  "section": "Liability",
+  "group": "",
+  "what": "A seller or manufacturer earning more than 25% from installation or repair",
+  "result": "Refer",
+  "source": "EMC, for manufacturers"
+ },
+ {
+  "id": "G15",
+  "section": "Liability",
+  "group": "",
+  "what": "More than 50% of a shop’s sales made online",
+  "result": "Accept",
+  "source": "QBE and Zurich target online sellers"
+ },
+ {
+  "id": "G16",
+  "section": "Liability",
+  "group": "",
+  "what": "Pools, playgrounds or sports courts open to customers",
+  "result": "Refer",
+  "source": "QBE limits them"
+ },
+ {
+  "id": "G17",
+  "section": "Liability",
+  "group": "",
+  "what": "Any cannabis, hemp or CBD activity",
+  "result": "Decline",
+  "source": "EMC, for manufacturers; QBE, for shops"
+ },
+ {
+  "id": "G18",
+  "section": "Liability",
+  "group": "",
+  "what": "Contracts that take on another company’s liability",
+  "result": "Refer",
+  "source": "Assumed"
+ },
+ {
+  "id": "C1",
+  "section": "Claims history",
+  "group": "",
+  "what": "Up to two claims, totalling under $100K",
+  "result": "Accept",
+  "source": "Assumed, see below"
+ },
+ {
+  "id": "C2",
+  "section": "Claims history",
+  "group": "",
+  "what": "Three or four claims, or $100K to $500K in total",
+  "result": "Refer",
+  "source": "Assumed, see below"
+ },
+ {
+  "id": "C3",
+  "section": "Claims history",
+  "group": "",
+  "what": "Five or more claims, or over $500K in total",
+  "result": "Decline",
+  "source": "Assumed, see below"
+ },
+ {
+  "id": "C4",
+  "section": "Claims history",
+  "group": "",
+  "what": "How claims are counted",
+  "result": "Property and liability together, using paid plus reserved amounts",
+  "source": "Assumed"
+ },
+ {
+  "id": "C5",
+  "section": "Claims history",
+  "group": "",
+  "what": "Losses from a named storm or other catastrophe",
+  "result": "Shown, but not counted in C1 to C3",
+  "source": "Assumed"
+ },
+ {
+  "id": "C6",
+  "section": "Claims history",
+  "group": "",
+  "what": "Cancelled, not renewed or declined by an insurer in the last three years",
+  "result": "Refer",
+  "source": "EMC excludes these for manufacturers when claims or late payment were the cause"
+ },
+ {
+  "id": "C7",
+  "section": "Claims history",
+  "group": "",
+  "what": "A gap in cover in the last three years",
+  "result": "Refer",
+  "source": "Assumed"
+ },
+ {
+  "id": "C8",
+  "section": "Claims history",
+  "group": "",
+  "what": "A construction defect claim in the last 10 years",
+  "result": "Refer",
+  "source": "Assumed"
+ },
+ {
+  "id": "C9",
+  "section": "Claims history",
+  "group": "",
+  "what": "Three or more claims with the same cause",
+  "result": "Refer",
+  "source": "Assumed"
+ },
+ {
+  "id": "C10",
+  "section": "Claims history",
+  "group": "",
+  "what": "Proven arson or insurance fraud by an owner",
+  "result": "Decline",
+  "source": "Assumed"
+ },
+ {
+  "id": "C11",
+  "section": "Claims history",
+  "group": "",
+  "what": "A claim mentioned elsewhere but missing from the claims report",
+  "result": "Hold",
+  "source": "Assumed"
+ },
+ {
+  "id": "S1",
+  "section": "What a submission must contain",
+  "group": "",
+  "what": "A signed application with the business name, tax ID, activity, years in business, cover wanted and start date",
+  "result": "Hold",
+  "source": "Assumed, following the standard form’s topics"
+ },
+ {
+  "id": "S2",
+  "section": "What a submission must contain",
+  "group": "",
+  "what": "For each building: address, use, construction, year built, stories, floor area, sprinklers, alarms and occupancy",
+  "result": "Hold",
+  "source": "Assumed, from the earlier research"
+ },
+ {
+  "id": "S3",
+  "section": "What a submission must contain",
+  "group": "",
+  "what": "Roof type and age, plus the years wiring, plumbing and heating were updated if the building is over 30 years old",
+  "result": "Hold",
+  "source": "Needed for B6 to B10"
+ },
+ {
+  "id": "S4",
+  "section": "What a submission must contain",
+  "group": "",
+  "what": "Sales or payroll, share subcontracted, products and any alcohol sales",
+  "result": "Hold",
+  "source": "Needed for the liability rules"
+ },
+ {
+  "id": "S5",
+  "section": "What a submission must contain",
+  "group": "",
+  "what": "Five years of claims history, in reports issued within the last 90 days",
+  "result": "Hold",
+  "source": "Dana. EMC also asks for reports no more than three months old"
+ },
+ {
+  "id": "S6",
+  "section": "What a submission must contain",
+  "group": "",
+  "what": "An insured value that matches on the application and the schedule. If not, a person settles it",
+  "result": "Hold",
+  "source": "Dana calls a wrong value the most serious error"
+ },
+ {
+  "id": "S7",
+  "section": "What a submission must contain",
+  "group": "",
+  "what": "Restaurants: extinguishing system and cleaning contract. Contractors: proof of subcontractors’ insurance. Manufacturers: what the products are used for",
+  "result": "Hold",
+  "source": "EMC asks how manufacturers’ products are used; the rest is assumed"
+ },
+ {
+  "id": "S8",
+  "section": "What a submission must contain",
+  "group": "",
+  "what": "A start date within 14 days is flagged as urgent. It doesn’t change the rating",
+  "result": "Note",
+  "source": "Assumed"
+ }
+]

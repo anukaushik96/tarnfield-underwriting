@@ -1,0 +1,15 @@
+{% macro fact(f, extra="") %}{% if f %}<span class="fact">{% if f.page_id and (f.box or f.place) %}<button type="button" class="src" data-fact="{{ f.id }}" title="{{ source(f) }}">{{ show(f.field, f.value) if f.field != "claim" else f.value }}</button>{% else %}<span title="{{ source(f) }}">{{ show(f.field, f.value) if f.field != "claim" else f.value }}</span>{% endif %}{% if f.entered_by %}<i class="flag" title="{{ f.note }}">by {{ f.entered_by.split(" ")[0] }}</i>{% elif f.matched == "missing" %}<i class="flag bad" title="Code couldn't find this text on the page">check</i>{% elif f.confidence == "low" %}<i class="flag bad" title="The agent wasn't sure of this reading">unclear</i>{% elif f.note %}<i class="flag" title="{{ f.note }}">re-read</i>{% endif %}{{ extra }}</span>{% endif %}{% endmacro %}
+
+{% macro edit(field, building, value, label, words="Correct") %}<button type="button" class="link" data-edit data-field="{{ field }}" data-building="{{ building }}" data-value="{{ value }}" data-label="{{ label }}">{{ words }}</button>{% endmacro %}
+
+{% macro chips(ids, facts) %}{% for i in ids[:12] %}{% set f = facts.get(i) %}{% if f %}<button type="button" class="chip" data-fact="{{ i }}" title="{{ source(f) }}">{{ "Claim" if f.field == "claim" else FIELDS[f.field].label }}{% if f.building and f.field not in ("claim", "address") %}, {{ f.building.split(",")[0] }}{% endif %}: {{ show(f.field, f.value) if f.field != "claim" else f.value }}</button>{% endif %}{% endfor %}{% endmacro %}
+
+{% macro rule(id) %}<a class="rule" href="/guide#{{ id }}" title="{{ RULES[id].what }}">{{ id }}</a>{% endmacro %}
+
+{% macro timeline(events) %}
+<ol class="log">
+{% for e in events %}<li><span class="k {{ e.who }}">{{ e.who }}</span><div><b>{{ e.actor }}</b> {{ e.at | when }}<p>{{ e.did }}</p>
+{% if e.received or e.passed_on %}<small>{% if e.received %}Received: {{ e.received }}.{% endif %} {% if e.passed_on %}Passed on: {{ e.passed_on }}.{% endif %}</small>{% endif %}
+{% if e.data.model %}<small>{{ e.data.model }}, {{ e.data.seconds }} s, {{ "{:,}".format(e.data.tokens_in) }} tokens in, {{ "{:,}".format(e.data.tokens_out) }} out{% if e.data.tools %}, tools used: {% for t in e.data.tools %}{{ t.tool.replace("_", " ") }}{% if t.arguments.page %} (page {{ t.arguments.page }}){% endif %}{{ ", " if not loop.last }}{% endfor %}{% endif %}</small>{% endif %}</div></li>{% endfor %}
+</ol>
+{% endmacro %}

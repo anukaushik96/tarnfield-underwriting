@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block title %}Accuracy{% endblock %}
+{% block main %}<h1>Accuracy on the sample emails</h1>
+<p>The samples were made from an answer key, so every figure the agents read can be checked against the truth. This page compares them live. People's corrections and later replies don't count.</p>
+{% if done %}<p class="score"><b>{{ right }}</b> of {{ total }} facts right, across {{ done }} of 8 samples</p>{% else %}<p>Receive a sample email first.</p>{% endif %}
+<div class="scroll"><table class="list"><thead><tr><th>Sample</th><th class="n">Facts right</th><th>Should</th><th>Did</th></tr></thead>
+{% for r in rows %}<tr><td>{% if r.s %}<a href="/submissions/{{ r.s.id }}">{{ r.sample.title }}</a>{% else %}{{ r.sample.title }}{% endif %}<small>{{ r.sample.shows }}</small></td>
+{% if r.checks is none %}<td class="n"></td><td></td><td class="soft">{{ "Still being read" if r.s else "Not received" }}</td>
+{% else %}<td class="n">{{ r.right }} of {{ r.checks | length }}</td><td>{{ r.result.want }}</td><td class="{{ 'bad' if r.result.ok is false }}">{{ r.result.got }}</td>{% endif %}</tr>
+{% if r.wrong %}<tr class="wrong"><td colspan="4"><details><summary>{{ r.wrong | length }} to look at</summary><table class="rules"><tr><th>Fact</th><th>Answer key</th><th>Agents read</th></tr>{% for x in r.wrong %}<tr><td>{{ x.what }}</td><td>{{ x.expected }}</td><td>{{ x.got }}</td></tr>{% endfor %}</table></details></td></tr>{% endif %}{% endfor %}</table></div>
+<p class="soft">Eight invented samples are a check that the product works, not proof of how it would do on Tarnfield's real mail. That needs a trial on past submissions with known answers.</p>{% endblock %}
