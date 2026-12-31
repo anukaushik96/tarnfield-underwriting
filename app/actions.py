@@ -1,215 +1,383 @@
-"""Everything a person can do to a submission. Each action checks who is asking and leaves a line in the timeline."""
-from datetime import date, datetime, timezone
+"""What people can do. Every function checks the person's role again, whatever the screen showed them."""
+import re
+from datetime import datetime, timezone
+from uuid import uuid4
 
-from . import case as cases
-from . import parse, pipeline, policy_system
-from .config import LEVEL_NAMES, READ_ONLY, Person
-from .db import insert, log, many, one, update
-from .fields import FIELDS, LABELS
+import httpx
+from psycopg.types.json import Jsonb
+
+from . import history, inbox, logins, pipeline, policy
+from .agents import FIELDS, NUMERIC
+from .db import audit, must, one, q, tx
+from .guide import CLASSES, LABELS, RULES, STANCE, clauses_for, money
+from .rules import num, tax_key, to_date
 
 
 class NotAllowed(Exception):
-    """Shown to the person as a short message."""
+    """Shown to the person as it is, so it must say what to do instead."""
 
 
-def _open(c, sid, person: Person, statuses=("stopped", "waiting", "ready", "referred")):
-    if person.id in READ_ONLY:
-        raise NotAllowed("Compliance can read everything but can't change a submission.")
-    s = one(c, "SELECT * FROM submission WHERE id = %s FOR UPDATE", sid)
-    advising = s and s["status"] == "working" and s["step"] == "advising" and "ready" in statuses     # corrections can still be made, and the advice then starts over
-    if s is None or (s["status"] not in statuses and not advising):
-        raise NotAllowed("This submission has moved on. Look at its current state first.")
+def need(user: dict, *roles: str):
+    if user["role"] not in roles:
+        raise NotAllowed("Your role cannot do this.")
+
+
+def _reason(text: str, least: int = 10) -> str:
+    text = (text or "").strip()
+    if len(text) < least:
+        raise NotAllowed("Please write a short reason, so that others can follow it later.")
+    return text[:4000]
+
+
+def _case(ref: str, *statuses: str) -> dict:
+    s = must("select * from submissions where ref=%s", [ref])
+    if statuses and s["status"] not in statuses:
+        raise NotAllowed("This submission has moved on since you opened it. Reload the page to see where it is.")
     return s
 
 
-def _reason(text, least=5):
-    text = (text or "").strip()
-    if len(text) < least:
-        raise NotAllowed("Please give a short reason. It becomes part of the record.")
-    return text
+# --- held email -------------------------------------------------------------------------------------------------------
+
+def release(user: dict, email_id: int, reason: str):
+    need(user, "assistant", "super")
+    m = must("select * from emails where id=%s", [email_id])
+    if m["critical"] and user["role"] != "super":
+        raise NotAllowed("This email has a critical warning. Only the platform administrator can release it.")
+    reason = _reason(reason)
+    if not one("update emails set verdict='released', reviewed_by=%s, reviewed_reason=%s, reviewed_at=now() where id=%s and verdict='held' returning id", [user["id"], reason, email_id]):
+        raise NotAllowed("Someone already dealt with this email.")
+    audit(user, "Email released", email=email_id, detail={"reason": reason, "warnings": [s["title"] for s in m["signals"] if s["level"] in ("critical", "high")]})
+    pipeline.accept(email_id, user)
 
 
-def _log(c, sid, person, did, received="", passed_on="", **data):
-    log(c, sid, "Person", f"{person.name}, {person.role}", did, received, passed_on, **data)
+def reject(user: dict, email_id: int, reason: str):
+    need(user, "assistant", "super")
+    if not one("update emails set verdict='rejected', reviewed_by=%s, reviewed_reason=%s, reviewed_at=now() where id=%s and verdict='held' returning id", [user["id"], (reason or "").strip()[:2000], email_id]):
+        raise NotAllowed("Someone already dealt with this email.")
+    audit(user, "Email rejected", email=email_id, detail={"reason": reason})
 
 
-# ---------- facts ----------
-def correct_fact(c, sid, person, field, building, value, note):
-    """Changes a fact or adds a missing one. The old reading stays in the record."""
-    s, note = _open(c, sid, person), _reason(note)
-    if field not in FIELDS or parse.value_of(field, value) is None:
-        raise NotAllowed(f"That isn't a value this field can hold. Use a format such as {_example(field)}.")
-    case = cases.load(c, s)
-    key = parse.simple_address(building) if building else None
-    old = case.fact(field, key) if key is None or key in case.buildings else None
-    readings = (case.buildings.get(key, {}) if key else case.business).get(field, [])
-    insert(c, "fact", submission_id=sid, version=s["version"], field=field, building=building or "", value=value.strip(), entered_by=person.name, note=note,
-           **({"page_id": old["page_id"], "place": old["place"], "box": old["box"]} if old and old["page_id"] and old["box"] else {}))
-    for f in readings:
-        update(c, "fact", f["id"], replaced_by=person.name)
-    if field in ("total_insured_value", "location_total"):
-        update(c, "submission", sid, settled_value=None, settled_buildings=None)
-    before = f"from {parse.show(field, old['value'])} " if old else ""
-    where = f" for {building.split(',')[0]}" if building else ""
-    _log(c, sid, person, f"{'Changed' if old else 'Added'} {FIELDS[field].label.lower()}{where} {before}to {parse.show(field, value)}. {note}", passed_on="The checks run again")
-    pipeline.carry_on(c, sid)
+# --- underwriting assistant -------------------------------------------------------------------------------------------
+
+def correct(user: dict, ref: str, field: str, value: str, note: str):
+    need(user, "assistant")
+    s = _case(ref, "assistant", "waiting_broker")
+    if field not in FIELDS and field != "total_insured_value":
+        raise NotAllowed("There is no such detail.")
+    value, note = value.strip(), _reason(note, 5)
+    if field in NUMERIC or field == "total_insured_value":
+        n = num(value)
+        if n is None or n < 0:
+            raise NotAllowed("Enter a number, for example 8600000.")
+        value = str(int(n))
+    start = to_date(value) if field == "effective_date" else None
+    if field == "effective_date":
+        if not start:
+            raise NotAllowed("Enter the date as year-month-day, for example 2027-02-01.")
+        value = start.isoformat()
+    if field == "tax_id" and not tax_key(value):
+        raise NotAllowed("A federal tax ID has nine digits.")
+    old = one("select * from extracted_values where submission_id=%s and field=%s and current", [s["id"], field])
+    with tx() as c:
+        q("update extracted_values set current=false where submission_id=%s and field=%s", [s["id"], field], c)
+        q("insert into extracted_values(submission_id,round,field,value,document_id,page,quote,check_result,set_by,note) values (%s,%s,%s,%s,%s,%s,%s,'person',%s,%s)",
+          [s["id"], s["round"], field, value, old and old["document_id"], old and old["page"], old and old["quote"], user["id"], note], c)
+        if field == "insured_name":
+            q("update submissions set insured=%s where id=%s", [value, s["id"]], c)
+        if field == "state":
+            q("update submissions set state=%s where id=%s", [value.upper()[:2], s["id"]], c)
+        if field == "effective_date":
+            q("update submissions set effective=%s where id=%s", [start, s["id"]], c)
+        audit(user, "Detail corrected", submission=s["id"], detail={"field": field, "from": old and old["value"], "to": value, "why": note}, c=c)
+    if field == "tax_id":
+        history.link(s["id"])
+    pipeline.recheck(s["id"])
+    if field in ("insured_name", "effective_date", "tax_id"):
+        pipeline.recheck_linked(s["id"])
 
 
-def _example(field):
-    kind = FIELDS[field].kind if field in FIELDS else "text"
-    return {"money": "6400000", "number": "12", "percent": "35%", "year": "2004", "date": "2027-03-01", "yesno": "Yes"}.get(kind, "plain text")
+def settle(user: dict, ref: str, finding_id: int, note: str):
+    need(user, "assistant", "underwriter", "authority")
+    s = _case(ref, *{"assistant": ("assistant", "waiting_broker"), "underwriter": ("underwriter",), "authority": ("referred",)}[user["role"]])
+    note = _reason(note, 5)
+    if one("select 1 from findings where id=%s and source='rule' and title like 'Same business as %%'", [finding_id]):
+        raise NotAllowed("Choose which submission goes on, so that the other one is closed too.")
+    f = one("update findings set resolved_by=%s, resolution=%s, resolved_at=now() where id=%s and submission_id=%s and resolved_at is null returning title", [user["id"], note, finding_id, s["id"]])
+    if f:
+        audit(user, "Finding settled", submission=s["id"], detail={"finding": f["title"], "how": note})
 
 
-def relabel(c, sid, person, page_id, label):
-    _open(c, sid, person)
-    page = one(c, "SELECT p.*, f.name FROM page p JOIN file f ON f.id = p.file_id WHERE p.id = %s AND f.submission_id = %s", page_id, sid)
-    if page is None or label not in LABELS:
-        raise NotAllowed("That page or label doesn't exist.")
-    if page["label"] == label:
-        return
-    update(c, "page", page_id, label=label, why=f"Chosen by {person.name}")
-    _log(c, sid, person, f"Changed the label of {page['name']}, {page['title']} from {page['label'].lower()} to {label.lower()}.", passed_on="The checks run again")
-    pipeline.carry_on(c, sid)
+def choose_broker(user: dict, ref: str, other_ref: str, keep: str, note: str) -> str:
+    """Two brokers, one business. A person says which submission goes on. The other one is closed, not deleted."""
+    need(user, "assistant", "underwriter", "authority")
+    mine = {"assistant": ("assistant", "waiting_broker"), "underwriter": ("underwriter",), "authority": ("referred",)}[user["role"]]
+    s, note = _case(ref, *mine), _reason(note)
+    if user["role"] == "underwriter" and s["owner_id"] != user["id"]:
+        raise NotAllowed("This submission is assigned to another underwriter.")
+    other = next((x for x in pipeline.similar(s["id"]) if x["ref"] == other_ref and x["relation"] == "duplicate"), None)
+    if not other or keep not in (ref, other_ref):
+        raise NotAllowed("That submission has moved on since you opened this page. Reload it to see where things are.")
+    if other["status"] == "preparing":
+        raise NotAllowed(f"The agents are still reading {other_ref}. Wait until both can be compared.")
+    if user["role"] == "assistant" and other["status"] in ("underwriter", "referred"):
+        raise NotAllowed(f"{other_ref} is already with {'an underwriter' if other['status'] == 'underwriter' else 'higher authority'}, so they choose. Pass this one on, or ask them.")
+    keeps, closes = (s, other) if keep == ref else (other, s)
+    with tx() as c:
+        if not one("update submissions set status='closed', closed_reason=%s where id=%s and status = any(%s) returning id", [note, closes["id"], list(pipeline.OPEN)], c):
+            raise NotAllowed("That submission has moved on since you opened this page.")
+        q("""update findings set resolved_by=%s, resolution=%s, resolved_at=now() where submission_id=%s and kind='duplicate' and source='rule' and resolved_at is null and title like %s""",
+          [user["id"], note, keeps["id"], f"% {closes['ref']}"], c)
+        audit(user, "Kept over another submission", submission=keeps["id"], detail={"closed": closes["ref"], "reason": note}, c=c)
+        audit(user, "Closed: another submission was kept", submission=closes["id"], detail={"kept": keeps["ref"], "reason": note}, c=c)
+    pipeline.recheck(keeps["id"])
+    pipeline.recheck_linked(closes["id"])
+    if closes.get("policy_sync") or must("select policy_sync from submissions where id=%s", [closes["id"]])["policy_sync"]:
+        sync_policy(closes["id"], "Closed", user["name"], note)
+    return keeps["ref"]
 
 
-# ---------- answers to a stop ----------
-def settle_value(c, sid, person, value, reason):
-    s, reason = _open(c, sid, person), _reason(reason)
-    option = next((o for o in cases.load(c, s).insured_values() if o["value"] == value), None)
-    if option is None:
-        raise NotAllowed("Choose one of the values on the file, or correct a figure first.")
-    update(c, "submission", sid, settled_value=value, settled_buildings=option["buildings"] or None)
-    _log(c, sid, person, f"Settled the insured value at {parse.money(value)}. {reason}", received="Two different values", passed_on=f"{parse.money(value)} is used from here on")
-    pipeline.carry_on(c, sid)
+def reopen(user: dict, ref: str, note: str):
+    need(user, "assistant")
+    s, note = _case(ref, "closed"), _reason(note)
+    q("update submissions set status='assistant', closed_reason=null where id=%s", [s["id"]])
+    audit(user, "Reopened", submission=s["id"], detail={"reason": note})
+    for x in pipeline.similar(s["id"]):  # the earlier choice no longer stands, so the other side is paused again
+        if x["status"] in pipeline.OPEN:
+            q("update findings set resolved_by=null, resolution=null, resolved_at=null where submission_id=%s and source='rule' and kind='duplicate' and title like %s", [x["id"], f"% {ref}"])
+    pipeline.recheck(s["id"])
+    pipeline.recheck_linked(s["id"])
+    if s["policy_sync"]:
+        sync_policy(s["id"], "Under review")
 
 
-def go_without(c, sid, person, item, reason):
-    s, reason = _open(c, sid, person), _reason(reason)
-    f = one(c, "SELECT * FROM finding WHERE submission_id = %s AND item = %s AND kind = 'missing'", sid, item)
-    if f is None:
-        raise NotAllowed("That item is no longer missing.")
-    update(c, "submission", sid, waived=[*s["waived"], item])
-    _log(c, sid, person, f"Went on without this: {f['title'].lower()}. {reason}", passed_on="Counts as an exception to the guide, rule A4")
-    pipeline.carry_on(c, sid)
+def add_files(user: dict, ref: str, files: list[tuple[str, bytes]], note: str):
+    """Files a person fetched themselves, for example from a link. They go through the same checks as any email."""
+    need(user, "assistant")
+    s = _case(ref, "assistant", "waiting_broker")
+    if not files:
+        raise NotAllowed("Add at least one file.")
+    inbox.store(provider_id=f"upload:{uuid4()}", source="upload", from_name=user["name"], from_addr=s["broker_email"], subject=f"[{ref}] Files added by {user['name']}", body=note.strip() or "Files added by hand.", files=files, actor=user)
 
 
-def rivals(c, s):
-    """The open submissions for the same business that wait for the same choice."""
-    return many(c, "SELECT * FROM submission WHERE business_id = %s AND status = ANY(%s) AND linked_to IS NOT NULL AND NOT broker_settled ORDER BY received_at", s["business_id"], list(pipeline.OPEN))
+def rerun(user: dict, ref: str):
+    need(user, "assistant")
+    s = _case(ref, "assistant", "waiting_broker")
+    guide = must("select max(version) v from guide_versions")["v"]
+    q("update submissions set stage=%s, status='preparing', attempts=0, last_error=null, guide_version=%s where id=%s", ["read" if s["stage"] == "failed" and s["insured"] == "Reading…" else "analyse", guide, s["id"]])
+    audit(user, "Asked the agents to run again", submission=s["id"])
 
 
-def choose_broker(c, sid, person, reason):
-    """The person goes on with this submission. The others are closed, and a letter to each other broker is drafted."""
-    s, reason = _open(c, sid, person), _reason(reason)
-    if s["stop"] != "broker":
-        raise NotAllowed("This submission isn't waiting for a choice of broker.")
-    for other in rivals(c, s):
-        if other["id"] == sid:
+def ask_broker(user: dict, ref: str, subject: str, body: str) -> dict:
+    need(user, "assistant")
+    s = _case(ref, "assistant")
+    subject, body = subject.strip()[:300], _reason(body, 20)
+    if f"[{ref}]" not in subject:
+        subject = f"[{ref}] {subject}"
+    if any(n.lower() in f"{subject}\n{body}".lower() for o in pipeline.similar(s["id"]) if o["other_broker"] for n in (o["ref"], o["broker_name"], o["broker_email"].rsplit("@", 1)[-1]) if n):
+        raise NotAllowed("This message names another broker or their submission. Take that out first: brokers must not learn about each other from us.")
+    if history.tells(s["id"], f"{subject}\n{body}"):
+        raise NotAllowed("This message uses something from our own history of this business, such as an earlier name or decision. Ask openly instead: every name used under this tax ID, and loss runs from every insurer.")
+    draft = one("select * from broker_requests where submission_id=%s and status='draft' order by id desc limit 1", [s["id"]])
+    origin = must("select message_id, source from emails where id=%s", [s["email_id"]])
+    with tx() as c:
+        if not one("update submissions set status='waiting_broker', first_response_at=coalesce(first_response_at,now()) where id=%s and status='assistant' returning id", [s["id"]], c):
+            raise NotAllowed("This submission has moved on since you opened it.")
+        if draft:
+            rid = draft["id"]
+            q("update broker_requests set final_subject=%s, final_body=%s, status='sent', approved_by=%s, sent_at=now() where id=%s", [subject, body, user["id"], rid], c)
+        else:
+            rid = must("insert into broker_requests(submission_id,round,draft_subject,draft_body,final_subject,final_body,status,approved_by,sent_at) values (%s,%s,'','',%s,%s,'sent',%s,now()) returning id", [s["id"], s["round"], subject, body, user["id"]], c)["id"]
+        # Only ever goes back to the address that wrote to us.
+    # A typed-in address is never mailed, or this public demo could be used to write to strangers.
+    if origin["source"] == "upload":
+        delivery = {"sent": False, "note": "Recorded only. This submission was added by hand, so please send the message from your own mail."}
+    else:
+        delivery = inbox.send(s["broker_email"], subject, body, origin["message_id"])
+    q("update broker_requests set delivery=%s where id=%s", [Jsonb(delivery), rid])
+    audit(user, "Broker request approved", submission=s["id"], detail={"to": s["broker_email"], "edited": bool(draft) and draft["draft_body"].strip() != body, "delivery": delivery["note"]})
+    return delivery
+
+
+def hand_over(user: dict, ref: str, underwriter_id: int, note: str):
+    need(user, "assistant")
+    s = _case(ref, "assistant", "waiting_broker")
+    uw = one("select * from users where id=%s and role='underwriter' and active", [underwriter_id])
+    if not uw:
+        raise NotAllowed("Choose an underwriter.")
+    open_stops = [f["title"] for f in q("select title from findings where submission_id=%s and round=%s and severity='stop' and resolved_at is null", [s["id"], s["round"]])]
+    if open_stops:
+        note = _reason(note)
+    q("update submissions set status='underwriter', owner_id=%s, first_response_at=coalesce(first_response_at,now()) where id=%s", [uw["id"], s["id"]])
+    audit(user, "Passed to underwriter", submission=s["id"], detail={"to": uw["name"], "note": note, "still_open": open_stops})
+    sync_policy(s["id"], "Under review")
+
+
+# --- decisions ---------------------------------------------------------------------------------------------------------
+
+SAME = {"quote": "quote", "decline": "decline", "refer": "refer", "return": "ask_broker"}
+
+
+def decide(user: dict, ref: str, outcome: str, reason: str):
+    need(user, "underwriter", "authority")
+    s = _case(ref, "underwriter" if user["role"] == "underwriter" else "referred")
+    if user["role"] == "underwriter" and s["owner_id"] != user["id"]:
+        raise NotAllowed("This submission is assigned to another underwriter.")
+    if outcome not in SAME:
+        raise NotAllowed("Choose a decision.")
+    reason = _reason(reason, 15)
+    rec = one("select * from recommendations where submission_id=%s order by id desc limit 1", [s["id"]])
+    if outcome == "quote":
+        stops = q("select title from findings where submission_id=%s and round=%s and severity='stop' and resolved_at is null", [s["id"], s["round"]])
+        if stops:
+            raise NotAllowed(f"Settle this first, or choose another decision: {'; '.join(f['title'] for f in stops)}.")
+    if user["role"] == "underwriter" and outcome in ("quote", "decline") and user["tiv_limit"] is not None and (s["tiv"] is None or s["tiv"] > user["tiv_limit"]):
+        raise NotAllowed(f"Total insured value is {money(s['tiv'])}. Your limit is {money(user['tiv_limit'])}. Refer it instead.")
+    status = {"quote": "quoted", "decline": "declined", "refer": "referred", "return": "assistant"}[outcome]
+    with tx() as c:
+        q("select 1 from submissions where id=%s for update", [s["id"]], c)
+        q("insert into decisions(submission_id,user_id,role,outcome,reason,guide_version,recommendation_id,agreed,snapshot) values (%s,%s,'',%s,%s,%s,%s,%s,%s)",
+          [s["id"], user["id"], outcome, reason, s["guide_version"], rec and rec["id"], (rec["outcome"] == SAME[outcome]) if rec else None, Jsonb(snapshot(s["id"]))], c)
+        q("update submissions set status=%s where id=%s", [status, s["id"]], c)
+        audit(user, {"quote": "Approved to quote", "decline": "Declined", "refer": "Referred to higher authority", "return": "Returned to the assistant"}[outcome], submission=s["id"],
+              detail={"reason": reason, "recommended": rec and rec["outcome"], "limit": user["tiv_limit"], "tiv": s["tiv"]}, c=c)
+    sync_policy(s["id"], {"quote": "Approved to quote", "decline": "Declined", "refer": "Referred", "return": "Returned to assistant"}[outcome], user["name"], reason)
+
+
+def snapshot(sid: int) -> dict:
+    """Exactly what the person had in front of them when they decided."""
+    import json
+    s = must("select * from submissions where id=%s", [sid])
+    def rows(sql):
+        return q(sql, [sid])
+    out = {
+        "submission": {k: s[k] for k in ("ref", "insured", "broker_name", "broker_email", "round", "tiv", "guide_version")},
+        "values": rows("select field,value,check_result,document_id,page,quote,note from extracted_values where submission_id=%s and current order by id"),
+        "locations": [r for r in rows("select * from locations where submission_id=%s order by id") if r["round"] == s["round"]],
+        "claims": [r for r in rows("select * from claims where submission_id=%s order by id") if r["round"] == s["round"]],
+        "findings": rows("select round,source,severity,kind,title,detail,clause,evidence,resolution from findings where submission_id=%s order by id"),
+        "recommendation": one("select id,outcome,summary,reasons_for,reasons_against,revised,review_note,analysis from recommendations where submission_id=%s order by id desc limit 1", [sid]),
+        "documents": rows("select id,filename,kind,sha256 from documents where submission_id=%s order by id"),
+        "agent_runs": rows("select id,agent,model,prompt_version,status from agent_runs where submission_id=%s order by id"),
+    }
+    return json.loads(json.dumps(out, default=str))
+
+
+def sync_policy(sid: int, status: str | None = None, by: str | None = None, reason: str | None = None):
+    """Send the approved details to the policy system. If it fails, the submission says so and can be sent again."""
+    s = must("select * from submissions where id=%s", [sid])
+    prev = s["policy_sync"] or {}
+    status = status or prev.get("status", "Under review")
+    by, reason = by or prev.get("by"), reason or prev.get("reason")
+    v = {k: x["value"] for k, x in pipeline.values_of(sid).items()}
+    details = {k: v.get(k) for k in ("mailing_address", "state", "operations", "class_code", "revenue", "lines_requested", "effective_date", "gl_occurrence_limit", "property_deductible")} | {"total_insured_value": s["tiv"], "broker": s["broker_name"], "broker_email": s["broker_email"]}
+    state = {"status": status, "by": by, "reason": reason, "at": datetime.now(timezone.utc).isoformat()}
+    try:
+        r = policy.send(s["ref"], {"insured": s["insured"], "status": status, "details": details, "decided_by": by, "decision_reason": reason})
+        state |= {"ok": True, "record_no": r["record_no"]}
+    except httpx.HTTPError as e:
+        state |= {"ok": False, "why": type(e).__name__, "record_no": prev.get("record_no")}
+    q("update submissions set policy_sync=%s where id=%s", [Jsonb(state), sid])
+    audit("System", "Policy system updated" if state["ok"] else "Policy system could not be updated", submission=sid, detail=state)
+
+
+def same_as_business(user: dict, ref: str, business_id: int, note: str):
+    """There was no tax ID, and a person says which business this is."""
+    need(user, "assistant", "underwriter", "authority")
+    s, note = _case(ref), _reason(note)
+    if business_id not in {b["id"] for b in history.maybe(s["id"])}:
+        raise NotAllowed("That business does not match this submission any more. Reload the page.")
+    history.confirm(user, s["id"], business_id, note)
+    pipeline.recheck(s["id"])
+
+
+def resend_policy(user: dict, ref: str):
+    need(user, "assistant", "underwriter", "authority")
+    sync_policy(_case(ref)["id"])
+
+
+# --- super user --------------------------------------------------------------------------------------------------------
+
+def _limit(role: str, limit: str):
+    n = num(limit) if role == "underwriter" else None
+    if role == "underwriter" and (n is None or n < 0):
+        raise NotAllowed("An underwriter needs a limit, for example 10000000.")
+    return n
+
+
+def _password(password: str) -> str:
+    if len(password) < logins.MIN_LENGTH:
+        raise NotAllowed(f"Use a password of at least {logins.MIN_LENGTH} characters.")
+    return logins.hash_password(password)
+
+
+def add_user(user: dict, name: str, title: str, email: str, role: str, password: str, limit: str = "") -> int:
+    need(user, "super")
+    email = email.strip().lower()
+    if role not in ("assistant", "underwriter", "authority", "super"):
+        raise NotAllowed("Choose a role.")
+    if not name.strip() or not title.strip() or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise NotAllowed("Enter a name, a title and a full email address.")
+    if one("select 1 from users where lower(email)=%s", [email]):
+        raise NotAllowed("Someone already signs in with that email.")
+    n, hashed = _limit(role, limit), _password(password)
+    uid = must("insert into users(name,title,email,role,tiv_limit,password_hash) values (%s,%s,%s,%s,%s,%s) returning id", [name.strip(), title.strip(), email, role, n, hashed])["id"]
+    audit(user, "Person added", detail={"who": name.strip(), "role": role, "limit": n})
+    return uid
+
+
+def save_user(user: dict, uid: int, active: bool, limit: str, name: str, title: str, password: str = ""):
+    need(user, "super")
+    old = must("select * from users where id=%s", [uid])
+    if uid == user["id"] and not active:
+        raise NotAllowed("You cannot switch yourself off.")
+    if old["demo"] and (password or not active):
+        raise NotAllowed("This is a shared demo login from the README, so it stays on and keeps its password. Add a person to try this.")
+    n = _limit(old["role"], limit)
+    hashed = _password(password) if password else old["password_hash"]
+    q("update users set active=%s, tiv_limit=%s, name=%s, title=%s, password_hash=%s where id=%s", [active, n, name.strip() or old["name"], title.strip() or old["title"], hashed, uid])
+    if not active or password:
+        q("delete from sessions where user_id=%s", [uid])
+    audit(user, "Person changed", detail={"who": old["name"], "active": [old["active"], active], "limit": [old["tiv_limit"], n], "password_changed": bool(password)})
+
+
+def publish_guide(user: dict, form: dict, note: str) -> int:
+    need(user, "super")
+    note = _reason(note)
+    rules: dict = {}
+    for k, old in RULES.items():
+        if k == "classes":  # only the stances that differ from the ones we start with
+            rules[k] = {c["id"]: form[c["id"]] for c in CLASSES if form.get(c["id"]) in STANCE and form[c["id"]] != c["stance"]}
             continue
-        update(c, "submission", other["id"], status="closed", stop=None, broker_settled=True)
-        c.execute("DELETE FROM message WHERE submission_id = %s AND status = 'draft'", [other["id"]])
-        insert(c, "message", submission_id=other["id"], version=other["version"], subject=f"Re: {other['subject']}", body=f"""Hello {(other['broker_contact'] or '').split(' ')[0] or 'there'},
-
-Thank you for sending us {other['business_name']}. We are already working on this business through another broker, so we can't offer terms through you at the moment.
-
-If the business would like you to act for it instead, please send us a letter saying so, signed by the business, and we will look at it straight away.
-
-Kind regards,
-Tarnfield Commercial Insurance, Submissions team""")
-        _log(c, other["id"], person, f"Closed because the business is handled through another broker's submission, {sid}. {reason}")
-    update(c, "submission", sid, broker_settled=True)
-    _log(c, sid, person, f"Chose {s['broker_company']} as the broker for this business. {reason}", received="Two brokers, one business", passed_on="The other submission is closed, not deleted")
-    pipeline.carry_on(c, sid)
-
-
-def keep_separate(c, sid, person, reason):
-    s, reason = _open(c, sid, person), _reason(reason)
-    update(c, "submission", sid, broker_settled=True)
-    _log(c, sid, person, f"Kept this separate from {s['linked_to']}. {reason}")
-    pipeline.carry_on(c, sid)
+        raw = str(form.get(k, "")).strip()
+        if isinstance(old, list):
+            rules[k] = [x.strip().upper() if k.endswith("_states") else x.strip().lower() for x in raw.replace("\n", ",").split(",") if x.strip()]
+        else:
+            n = num(raw)
+            if n is None or n < 0:
+                raise NotAllowed(f"{LABELS[k]} needs a number.")
+            rules[k] = int(n) if float(n).is_integer() else n
+    with tx() as c:
+        q("select pg_advisory_xact_lock(771002)", [], c)
+        v = must("select max(version)+1 v from guide_versions", [], c)["v"]
+        q("insert into guide_versions(version,published_by,note,rules,clauses) values (%s,%s,%s,%s,%s)", [v, user["id"], note, Jsonb(rules), Jsonb(clauses_for(rules))], c)
+        audit(user, "Appetite guide published", detail={"version": v, "note": note}, c=c)
+    return v
 
 
-def join(c, sid, person):
-    """Copies the files of a second submission into the first as a new version, then closes the second."""
-    s = _open(c, sid, person)
-    if s["stop"] != "duplicate":
-        raise NotAllowed("This submission isn't waiting for that choice.")
-    first = _open(c, s["linked_to"], person)
-    version, pages = first["version"] + 1, {}
-    for f in many(c, "SELECT * FROM file WHERE submission_id = %s ORDER BY id", sid):
-        new = insert(c, "file", **_copy(f, submission_id=first["id"], version=version, message_id=None))
-        for p in many(c, "SELECT * FROM page WHERE file_id = %s ORDER BY id", f["id"]):
-            pages[p["id"]] = insert(c, "page", **_copy(p, file_id=new["id"]))["id"]
-    for f in many(c, "SELECT * FROM fact WHERE submission_id = %s AND replaced_by IS NULL ORDER BY id", sid):
-        insert(c, "fact", **_copy(f, submission_id=first["id"], version=version, page_id=pages.get(f["page_id"])))
-    update(c, "submission", first["id"], version=version, status="working", step="checking", stop=None, settled_value=None, settled_buildings=None)
-    update(c, "submission", sid, status="closed", stop=None)
-    _log(c, first["id"], person, f"Added the files from {sid} as version {version}.", passed_on="The checks run again on everything")
-    _log(c, sid, person, f"Added to {first['id']} and closed.")
-    return first["id"]
-
-
-def _copy(row, **changes):
-    row = {k: v for k, v in {**row, **changes}.items() if k not in ("id", "created_at") and v is not None}
-    return row
-
-
-# ---------- the broker ----------
-def send_message(c, sid, person, subject, body):
-    s = _open(c, sid, person, ("stopped", "waiting", "closed"))
-    m = one(c, "SELECT * FROM message WHERE submission_id = %s AND status = 'draft' ORDER BY id DESC LIMIT 1", sid)
-    if m is None or not body.strip():
-        raise NotAllowed("There is no message to send.")
-    edited = body.strip().replace("\r\n", "\n") != m["body"].strip()
-    update(c, "message", m["id"], subject=subject.strip() or m["subject"], body=body.strip(), status="sent", approved_by=person.name, approved_at=datetime.now(timezone.utc))
-    if s["status"] == "stopped":
-        update(c, "submission", sid, status="waiting")
-    _log(c, sid, person, f"Approved the message to {s['broker_contact'] or s['broker_email']}{' after editing it' if edited else ''}.", received="A draft", passed_on="Sending is simulated in this demo")
-
-
-def add_files(c, sid, person, attachments, text):
-    s = _open(c, sid, person, ("stopped", "waiting", "ready", "referred", "failed"))
-    pipeline.add_files(c, s, dict(message_id=None, name=person.name, address="", subject="", body=text.strip(), attachments=attachments))
-
-
-def try_again(c, sid, person):
-    _open(c, sid, person, ("failed",))
-    update(c, "submission", sid, status="working", error=None, lease=None)
-    _log(c, sid, person, "Asked for the failed step to run again.")
-
-
-# ---------- the decision ----------
-def may(person, advice, action):
-    """Dana: underwriters quote up to $10M, seniors up to $50M, the chief above. Any exception to the guide goes one level up."""
-    if person.level == 0:
-        return False
-    exception = min(3, advice["value_level"] + 1)
-    if action == "Quote":
-        return person.level >= (advice["value_level"] if advice["outcome"] == "Quote" else exception)
-    if action == "Decline":
-        return person.level >= advice["value_level"]
-    return person.level < 3
-
-
-def latest_advice(c, s):
-    return one(c, "SELECT * FROM advice WHERE submission_id = %s ORDER BY id DESC LIMIT 1", s["id"])
-
-
-def decide(c, sid, person, action, reason, advice_id):
-    s, reason = _open(c, sid, person, ("ready", "referred")), _reason(reason, 10)
-    advice = latest_advice(c, s)
-    if s["status"] == "working" or advice is None or advice["id"] != advice_id:
-        raise NotAllowed("The recommendation changed while you were reading. Please look at the new one first.")
-    if action not in ("Quote", "Decline", "Refer") or not may(person, advice, action):
-        raise NotAllowed(f"{person.role} can't {action.lower()} this submission. Refer it instead.")
-    insert(c, "decision", submission_id=sid, advice_id=advice["id"], person=person.name, role=person.role, action=action, reason=reason, recommended=advice["outcome"], insured_value=advice["insured_value"])
-    if action == "Refer":
-        level = min(3, max(person.level + 1, s["level"] or 1))
-        update(c, "submission", sid, status="referred", level=level)
-        _log(c, sid, person, f"Referred to the {LEVEL_NAMES[level].lower()}. {reason}", received=f"Recommendation: {advice['outcome']}", passed_on=f"The {LEVEL_NAMES[level].lower()} decides")
-        return
-    update(c, "submission", sid, status="decided")
-    b = one(c, "SELECT * FROM business WHERE id = %s", s["business_id"])
-    r = policy_system.create(c, business_name=s["business_name"] or b["name"], tax_id=b["tax_id"], address=b["address"], broker=s["broker_company"], start_date=s["start_date"] or date.today(),
-                             status="Quoted" if action == "Quote" else "Declined", decision=action, note=reason, decided_by=f"{person.name}, {person.role}", submission_ref=sid)
-    _log(c, sid, person, f"Decided: {action.lower()}. {reason}", received=f"Recommendation: {advice['outcome']}", passed_on=f"Written to the policy system as {r['id']}")
+def reset_demo(user: dict):
+    """Clears submissions and mail so the demo can start fresh. People, limits, brokers and guides stay."""
+    need(user, "super")
+    with tx() as c:
+        q("set local app.demo_reset = 'on'", [], c)
+        for t in ("audit_events", "decisions", "broker_requests", "recommendations", "findings", "claims", "locations", "extracted_values", "agent_runs", "document_pages"):
+            q(f"delete from {t}", [], c)
+        q("delete from documents", [], c)
+        q("update emails set submission_id=null", [], c)
+        q("delete from submissions", [], c)
+        q("delete from businesses b where not exists (select 1 from past_records p where p.business_id=b.id)", [], c)  # what Tarnfield knew before the app stays
+        q("update emails set body='', html='', opinion=null, signals='[]', verdict='rejected', reviewed_reason='Cleared by a demo reset' where source='email'", [], c)
+        q("delete from emails where source<>'email'", [], c)
+        q("delete from policy_system_full.submissions", [], c)
+        q("delete from policy_system_full.api_log", [], c)
+        q("delete from settings where key='paused'", [], c)
+        audit(user, "Demo data cleared", c=c)

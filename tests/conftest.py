@@ -2,52 +2,64 @@ import os
 import sys
 from pathlib import Path
 
-os.environ.setdefault("DATABASE_URL", "postgresql://postgres@localhost:5433/tarnfield_test")
-os.environ.setdefault("DEMO_PASSWORD", "test-password")
-os.environ.setdefault("SESSION_SECRET", "test-secret")
-if "test" not in os.environ["DATABASE_URL"]:
-    raise SystemExit("The tests empty the database they use, so its address must contain the word 'test'.")
-sys.path[:0] = [str(Path(__file__).parent), str(Path(__file__).parent.parent)]
+import psycopg
+import pytest
 
-import pytest  # noqa: E402
-import stand_in_agents  # noqa: E402
-from fastapi.testclient import TestClient  # noqa: E402
+sys.path.insert(0, str(Path(__file__).parent))
+NAME = os.environ.get("TEST_DATABASE_NAME", "tarnfield_test")  # give each run its own to run several at once
+SERVER = os.environ.get("TEST_DATABASE_SERVER", "postgres://postgres@127.0.0.1:5544")
+os.environ["DATABASE_URL"] = f"{SERVER}/{NAME}"
+for k in ("GOOGLE_GENERATIVE_AI_API_KEY", "GEMINI_API_KEY", "RESEND_API_KEY", "POLICY_API_URL"):
+    os.environ.pop(k, None)
+
+
+@pytest.fixture(scope="session")
+def database():
+    with psycopg.connect(f"{SERVER}/postgres", autocommit=True) as c:
+        c.execute(f"drop database if exists {NAME} with (force)")
+        c.execute(f"create database {NAME}")
+    with psycopg.connect(f"{SERVER}/{NAME}", autocommit=True) as c:  # another project already uses this database
+        c.execute("create table users (id serial primary key, email text); insert into users(email) values ('someone@else.example')")
+    yield
+    from app import db
+    if db._pool:
+        db._pool.close()
 
 
 @pytest.fixture
-def app(monkeypatch):
-    """The real app on an empty database, with stand-ins for the four agents."""
-    from app import db, main
-    with db.connect() as c:
-        c.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
-    stand_in_agents.install(monkeypatch.setattr)
-    with TestClient(main.app) as client:
-        client.post("/sign-in", data=dict(person="priya", password="test-password"))
-        yield Demo(client)
+def world(database):
+    """A clean app with scripted agents and the policy system reached through its real API."""
+    import httpx
+    from fastapi.testclient import TestClient
+
+    import scripted
+    from app import actions, agents, policy
+    from app.db import one, q
+    from app.main import app
+
+    class Wire(httpx.BaseTransport):
+        client = TestClient(app)
+
+        def handle_request(self, request):
+            r = self.client.request(request.method, request.url.raw_path.decode(), content=request.read(), headers=dict(request.headers))
+            return httpx.Response(r.status_code, content=r.content)
+
+    policy.transport = Wire()
+    agents.test_models = scripted.models()
+    agents.RETRY_WAIT = 0
+    actions.reset_demo(one("select * from users where role='super'"))
+    q("delete from emails")
+    yield
+    agents.test_models, policy.transport = None, None
 
 
-class Demo:
-    def __init__(self, client):
-        self.http = client
+def run_all():
+    from app import pipeline
+    for _ in range(80):
+        if pipeline.tick()["did"] is None:
+            return
 
-    def be(self, person):
-        self.http.post("/sign-in", data=dict(person=person))
 
-    def receive(self, sample):
-        r = self.http.post("/inbox/sample", data=dict(id=sample), follow_redirects=False)
-        return r.headers["location"].split("/")[-1]
-
-    def run(self, sid):
-        for _ in range(8):
-            s = self.http.post(f"/submissions/{sid}/run").json()
-            if s["status"] != "working":
-                return s
-        raise AssertionError("still working after eight steps")
-
-    def do(self, sid, path, /, **data):
-        r = self.http.post(f"/submissions/{sid}/{path}", data=data)
-        assert r.status_code == 200, r.text
-        return r.text
-
-    def record(self, sid):
-        return self.http.get(f"/submissions/{sid}/record.json").json()
+def person(first: str) -> dict:
+    from app.db import must
+    return must("select * from users where name like %s", [first + "%"])

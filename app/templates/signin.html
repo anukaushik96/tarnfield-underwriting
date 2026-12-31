@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Sign in{% endblock %}
+{% block width %}narrow{% endblock %}
+{% block main %}
+<h1>Agents do the first read.<br>A person makes every decision.</h1>
+<p class="lead">Broker submissions arrive by email. Agents check them for phishing, read the documents, test them against the appetite guide and argue both sides. What you see next depends on your role.</p>
+<form method="post" action="/signin" class="login">
+<h2>Sign in</h2>
+{% if why %}<p class="notice bad" role="alert">{{ why }}</p>{% endif %}
+<label>Email<input name="email" type="email" autocomplete="username" required value="{{ email or '' }}"{% if not why %} autofocus{% endif %}></label>
+<label>Password<input name="password" type="password" autocomplete="current-password" required{% if why %} autofocus{% endif %}></label>
+<button class="primary">Sign in</button>
+</form>
+<p class="hint">Assessing this demo? There is a login for every role in the project's README. Tarnfield, its people, its brokers and every submission are invented. Do not send real customer data.</p>
+{% endblock %}

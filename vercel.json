@@ -1,15 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
-    "app/main.py": {
-      "maxDuration": 300,
-      "excludeFiles": "{tests/**,samples/fonts/**,samples/*.py}"
-    }
-  },
-  "crons": [
-    {
-      "path": "/api/keep-alive",
-      "schedule": "0 6 * * *"
-    }
-  ]
+    "app/main.py": { "maxDuration": 300, "excludeFiles": "{tests/**,scripts/**}" }
+  }
 }

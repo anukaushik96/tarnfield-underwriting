@@ -1,47 +1,68 @@
-"""A working stand-in for Tarnfield's policy system.
+"""Stand-in for Tarnfield's real policy system: its own tables, its own API and its own page.
 
-Dana said the real one has an API to create and read records and holds free-text decision
-notes. This offers the same two things. To connect the real system, replace the two
-functions below with calls to its API; nothing else in the app touches this table.
+Nothing here is imported by the underwriting code. To connect the real system, set POLICY_API_URL and POLICY_API_KEY.
 """
-from datetime import date
+import hmac
+from typing import Any
 
-from .db import insert, many
-from .parse import simple_address, simple_name
+from fastapi import APIRouter, Depends, HTTPException, Request
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel
 
+from .db import must, one, q
+from .policy import api_key
+from .rules import name_key
 
-def read(c, tax_id=None, name=None, address=None):
-    """Past records for a business, each with the reasons it matched."""
-    found = []
-    for r in many(c, "SELECT * FROM policy_record ORDER BY created_at DESC"):
-        why = match(r, tax_id, name, address)
-        if why:
-            found.append({**r, "why": why})
-    return found
+STATUSES = ("Under review", "Referred", "Approved to quote", "Declined", "Returned to assistant", "Closed")
 
 
-def create(c, **record):
-    return insert(c, "policy_record", **record)
+def log(request: Request, status: int, note: str = ""):
+    q("insert into policy_system_full.api_log(method,path,status,note) values (%s,%s,%s,%s)", [request.method, request.url.path, status, note[:200]])
 
 
-def match(record, tax_id, name, address):
-    """Which details two businesses share. A tax ID is strong evidence; a name or address is only a hint."""
-    digits = lambda t: "".join(ch for ch in str(t or "") if ch.isdigit())  # noqa: E731
-    why = []
-    if digits(tax_id) and digits(tax_id) == digits(record["tax_id"]):
-        why.append("tax ID")
-    if name and simple_name(name) == simple_name(record["business_name"]):
-        why.append("name")
-    if address and record["address"] and simple_address(address) == simple_address(record["address"]):
-        why.append("address")
-    return why
+def guard(request: Request):
+    if not hmac.compare_digest(request.headers.get("authorization", "").encode(), f"Bearer {api_key()}".encode()):
+        log(request, 401, "Wrong or missing key")
+        raise HTTPException(401, "Wrong or missing key")
 
 
-def add_old_records(c):
-    create(c, business_name="Redfern & Daughters Builders, Inc.", tax_id="00-7741206", address="3301 Quarry Road, Tulsa, OK 74107",
-           broker="Demarest Insurance Agency", start_date=date(2026, 2, 15), status="Closed", decision="Quoted, not taken up",
-           note="Referred for three claims in five years. Senior underwriter agreed to quote. Owner stayed with Prairie States Indemnity on price.",
-           decided_by="Owen Tate, Senior underwriter")
-    create(c, business_name="Bellweather Office Interiors, LLC", tax_id="00-2093847", address="77 Weaver Street, Akron, OH 44308",
-           broker="Northgate Brokerage", start_date=date(2026, 9, 1), status="Active policy", decision="Quoted and bound",
-           note="Clean record. Within the guide.", decided_by="Grace Lind, Underwriter")
+router = APIRouter(prefix="/api/policy-system/v1", dependencies=[Depends(guard)])
+
+
+class Record(BaseModel):
+    insured: str
+    status: str
+    details: dict[str, Any] = {}
+    decided_by: str | None = None
+    decision_reason: str | None = None
+
+
+@router.get("/policies")
+def find_policies(request: Request, insured: str):
+    key = name_key(insured)
+    rows = [p for p in q("select * from policy_system_full.policies order by effective desc") if key and (key in name_key(p["insured"]) or name_key(p["insured"]) in key)]
+    log(request, 200, f'{len(rows)} found for "{insured}"')
+    return {"policies": [{**p, "effective": str(p["effective"]), "expires": str(p["expires"])} for p in rows]}
+
+
+@router.put("/submissions/{ref}")
+def put_submission(request: Request, ref: str, r: Record):
+    if r.status not in STATUSES:
+        log(request, 422, f"Unknown status {r.status}")
+        raise HTTPException(422, f"Unknown status. Use one of: {', '.join(STATUSES)}")
+    new = one("select 1 from policy_system_full.submissions where external_ref=%s", [ref]) is None
+    row = must("""insert into policy_system_full.submissions(external_ref,insured,status,details,decided_by,decision_reason) values (%s,%s,%s,%s,%s,%s)
+        on conflict (external_ref) do update set insured=excluded.insured, status=excluded.status, details=excluded.details,
+        decided_by=excluded.decided_by, decision_reason=excluded.decision_reason, updated_at=now() returning record_no""",
+               [ref, r.insured, r.status, Jsonb(r.details), r.decided_by, r.decision_reason])
+    log(request, 201 if new else 200, f"{ref} {'created' if new else 'updated'}: {r.status}")
+    return {"record_no": row["record_no"], "created": new}
+
+
+@router.get("/submissions/{ref}")
+def get_submission(request: Request, ref: str):
+    row = one("select * from policy_system_full.submissions where external_ref=%s", [ref])
+    log(request, 200 if row else 404, ref)
+    if not row:
+        raise HTTPException(404, "No such record")
+    return row

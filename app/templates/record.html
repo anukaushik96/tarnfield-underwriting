@@ -1,34 +1,16 @@
-{% extends "base.html" %}{% import "parts.html" as p with context %}
-{% block title %}Record of {{ s.id }}{% endblock %}
+{% extends "base.html" %}
+{% block title %}Record {{ s.ref }}{% endblock %}
+{% block width %}narrow record{% endblock %}
 {% block main %}
-<div class="head"><div><h1>Record of {{ s.id }}</h1><p class="soft">{{ s.business_name or s.subject }}</p></div>
-<div class="inline noprint"><button type="button" data-print>Print</button><a class="button" href="/submissions/{{ s.id }}/record.json">Download as data (JSON)</a><a href="/submissions/{{ s.id }}">Back</a></div></div>
-
-<h2>Who decided, and why</h2>
-{% if decisions %}{% for d in decisions %}<div class="panel done"><h3>{{ d.action }}, {{ d.person }}, {{ d.role }}</h3><p>{{ d.reason }}</p><p class="soft">{{ d.at | when }}. Recommendation at the time: {{ d.recommended }}. Insured value: {{ d.insured_value | money }}.</p></div>{% endfor %}{% else %}<p>No decision yet.</p>{% endif %}
-
-<h2>What was recommended</h2>
-{% for a in all_advice | reverse %}<div class="panel"><h3>{{ a.outcome }}, for the {{ LEVEL_NAMES[a.level] | lower }}</h3><p>{{ a.headline }}</p>
-<ul>{% for r in a.reasons %}<li>{{ r.text }} {% for x in r.rules %}{{ p.rule(x) }} {% endfor %}</li>{% endfor %}</ul>
-{% if a.doubts %}<h3>Open doubts</h3><ul>{% for d in a.doubts %}<li>{{ d }}</li>{% endfor %}</ul>{% endif %}
-<table class="rules">{% for r in a.rules %}<tr><td>{{ p.rule(r.rule) }}</td><td>{{ r.result }}</td><td>{{ RULES[r.rule].what }}<small>{{ r.found }}</small></td><td>{{ r.by }}</td></tr>{% endfor %}</table>
-<p class="soft">Version {{ a.version }}, {{ a.created_at | when }}, {{ a.model }}. {{ "This is the current recommendation." if loop.first else "Replaced by a later one." }}</p></div>
-{% else %}<p>No recommendation yet.</p>{% endfor %}
-
-<h2>What was known</h2>
-<div class="scroll"><table class="list"><thead><tr><th>Fact</th><th>Value</th><th>Source</th><th>Exact words</th><th>Status</th></tr></thead>
-{% for f in history %}<tr class="{{ 'old' if f.replaced_by }}"><td>{{ "Claim" if f.field == "claim" else FIELDS[f.field].label }}{% if f.building %}<small>{{ f.building }}</small>{% endif %}</td>
-<td>{% if f.field == "claim" %}{{ f.data.date }}, {{ f.value }}, {{ (f.data.paid + f.data.reserved) | money }}{% else %}{{ show(f.field, f.value) }}{% endif %}</td><td>{{ f | source }}{% if f.label %}<small>{{ f.label }}</small>{% endif %}</td><td>{{ f.quote or f.note or "" }}</td>
-<td>{{ "Replaced by " + f.replaced_by if f.replaced_by else "Entered by hand" if f.entered_by else "Found in the file's text" if f.matched == "text" else "Read from a picture" if f.matched == "image" else "Not found on the page" }}</td></tr>{% endfor %}</table></div>
-
-<h2>Problems and notes</h2>
-<ul class="notes">{% for f in findings %}<li><b>{{ f.title }}</b><p>{{ f.detail }} {{ f.explanation or "" }}</p><small>Found by {{ f.found_by | lower }}</small></li>{% else %}<li>None.</li>{% endfor %}</ul>
-
-<h2>Messages to the broker</h2>
-{% for m in messages %}<div class="panel"><h3>{{ m.subject }}</h3><pre class="letter">{{ m.body }}</pre><p class="soft">{{ "Approved by %s" % m.approved_by if m.approved_by else "A draft, not sent" }}</p></div>{% else %}<p>None.</p>{% endfor %}
-
-<h2>Files received</h2>
-<table class="list">{% for f in files %}<tr><td>{{ f.name }}{% if f.inside %}<small>in {{ f.inside }}</small>{% endif %}</td><td>Version {{ f.version }}</td><td>{% if f.set_aside %}Set aside: {{ f.set_aside }}{% else %}{% for x in pages if x.file_id == f.id %}{{ x.title }}: {{ x.label or "not labelled" }}{{ "; " if not loop.last }}{% endfor %}{% endif %}</td></tr>{% endfor %}</table>
-
-<h2>What happened, in order</h2>{{ p.timeline(events) }}
+<p class="crumb"><a href="/s/{{ s.ref }}">{{ s.ref }}</a> / Record</p>
+<h1>{{ s.insured }}: full record</h1>
+<p class="noprint"><a class="button" href="/s/{{ s.ref }}/record.json">Download as JSON</a> <button type="button" data-print>Print</button></p>
+<dl class="facts"><div><dt>Reference</dt><dd>{{ s.ref }}</dd></div><div><dt>Status</dt><dd>{{ STATUS[s.status] }}</dd></div><div><dt>Insured value</dt><dd>{{ s.tiv|money }}</dd></div><div><dt>Guide</dt><dd>Version {{ s.guide_version }}</dd></div></dl>
+<section><h2>Decisions by people</h2>{% for d in decisions %}<div class="decided {{ d.outcome }}"><h3>{{ OUTCOME[d.outcome] }}</h3><p>{{ d.reason }}</p><small>{{ d.name }}, {{ ROLE[d.role] }}, {{ d.created_at|when }}. Limit then: {{ d.limit_at_time|money if d.limit_at_time else 'none' }}. Insured value then: {{ d.tiv_at_time|money }}. Guide version {{ d.guide_version }}.{% if d.agreed is not none %} {{ 'Agreed with' if d.agreed else 'Differed from' }} the agents.{% endif %}</small><details><summary>What they saw when they decided</summary><pre>{{ d.snapshot|pretty }}</pre></details></div>{% else %}<p class="empty">No decision yet.</p>{% endfor %}</section>
+<section><h2>Documents</h2><ul class="plain">{% for d in docs %}<li>{{ d.filename }}, {{ KIND.get(d.kind, 'not classified')|lower }}<br><code>SHA-256 {{ d.sha256 }}</code></li>{% endfor %}</ul></section>
+<section><h2>What each agent did</h2>{% for r in runs %}<details class="big"><summary>{{ r.agent }}{% if r.round %}, round {{ r.round }}{% endif %} <span class="soft">{{ r.model }}, {{ r.started_at|when }}{% if r.finished_at %}, {{ (r.finished_at - r.started_at).seconds }} s{% endif %}{% if r.status != 'ok' %}, <span class="warn">{{ r.status }}</span>{% endif %}</span></summary>
+{% if r.error %}<p class="warn">{{ r.error }}</p>{% endif %}
+{% for x in r.steps %}<div class="step {{ x.type }}"><b>{% if x.type == 'call' %}Used {{ x.tool }}{% elif x.type == 'result' %}{{ x.tool }} answered{% elif x.type == 'sent_back' %}Code sent it back{% else %}Said{% endif %}</b><pre>{{ x.text or (x.input if x.type == 'call' else x.output)|pretty }}</pre></div>{% endfor %}
+<details><summary>Instructions and material it was given (version {{ r.prompt_version }})</summary><pre>{{ r.prompt }}</pre></details></details>{% endfor %}</section>
+<section><h2>Every event</h2><ol class="history">{% for e in events %}<li><time>{{ e.at|when }}</time><span><b>{{ e.actor }}</b> {{ e.action[0]|lower ~ e.action[1:] }}{% if e.detail %}<small><code>{{ e.detail|tojson }}</code></small>{% endif %}</span></li>{% endfor %}</ol></section>
 {% endblock %}
