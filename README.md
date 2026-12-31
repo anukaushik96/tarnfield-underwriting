@@ -2,6 +2,10 @@
 
 Brokers email insurance submissions to a shared inbox. Four AI agents do the first read. A person makes every decision.
 
+**Open it:** https://tarnfield-underwriting-six.vercel.app
+
+More to read: [functional document](docs/functional-document.md), [technical document](docs/technical-document.md), [demo script](docs/demo-script.md).
+
 ## Logins
 
 | Role | Email | Password | What this person sees |

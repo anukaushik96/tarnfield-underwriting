@@ -1,0 +1,68 @@
+# Functional document
+
+What the app does, for underwriting and compliance readers.
+
+## Purpose
+
+Brokers email insurance submissions for US commercial property and liability. The app prepares each one for an underwriter: it checks the email is safe, reads the documents, tests them against the appetite guide and suggests a next step. It never decides, prices or sends anything by itself.
+
+## Users
+
+| Role | Does | Cannot |
+|---|---|---|
+| Underwriting assistant | Reviews new files, corrects details, adds files, asks the broker, passes files on | Decide |
+| Underwriter | Decides files passed to them, up to a personal limit of $10 million or $25 million | Decide above the limit |
+| Higher authority | Decides referred files, sees insights and records | |
+| Super user | Manages people, limits, the guide and samples; releases held email | Decide |
+
+## The journey of a submission
+
+1. **Email arrives.** Coded checks and the Security agent look for phishing. Anything doubtful is held for a person, and its attachments are not opened.
+2. **Reading.** The Reader agent pulls out the details, each with its page and exact words.
+3. **Analysis.** The Analyst agent runs the rules, looks up past policies and similar submissions, and recommends quote, decline, refer or ask the broker.
+4. **Review.** The Reviewer agent tries to prove the analysis wrong. A challenge sends it back once.
+5. **Assistant.** Settles open points, approves any message to the broker and passes the file to an underwriter.
+6. **Decision.** The underwriter decides with a written reason. Above their limit, they refer it.
+7. **Record.** The decision is saved and the policy system is updated.
+
+## Rules that always hold
+
+- A person makes every quote, decline and refer decision.
+- A quote cannot be approved while a serious point is open.
+- The person who refers a file cannot also decide it.
+- If two brokers send the same business, both files are paused until a person chooses.
+- Brokers are never told about each other.
+- Links to shared drives are never opened by an agent.
+- The audit trail, decisions and guide versions cannot be edited. The one exception is the super user's "Clear the demo" button.
+
+## What a submission needs
+
+An application, a schedule of values and five years of loss runs valued within 90 days. PDF, Word (.docx), Excel (.xlsx), CSV, text and picture files are accepted, up to 8 MB each.
+
+## Screens
+
+| Screen | What it is for |
+|---|---|
+| Work | Each person's list of files |
+| A submission | Details, sources, open points, recommendation and the next action |
+| Held email | Messages stopped as unsafe |
+| Businesses | One history for each tax ID |
+| Guide | The clauses of the appetite guide |
+| Insights | Figures across submissions |
+| Records | The decision record, with export |
+| Agent tests | Agent answers compared with expected ones |
+| Admin | Samples, people, limits, inbox, brokers and the guide |
+| Policy system | A stand-in for Tarnfield's existing system |
+
+## Out of scope
+
+Renewals, mid-term changes, claims handling and pricing.
+
+## Limits of this demo
+
+- The appetite guide, limits and all data are invented. An underwriter needs to replace the guide before real use.
+- Google's free plan may use data to improve its products, so only invented data belongs here.
+- No antivirus scanning or single sign-on yet.
+- The app does not yet test for unfair patterns across many decisions.
+
+The full list of assumptions is in the main README.
