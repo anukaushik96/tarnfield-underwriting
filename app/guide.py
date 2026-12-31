@@ -7,7 +7,7 @@ STRICTNESS = {"Accept": 0, "Refer": 1, "Decline": 2}
 # Rules that name an exception which is softer than their headline rating.
 EXCEPTIONS = {"I15": {"property": "Refer"}, "I63": {"property": "Refer", "liability": "Refer"}}
 # Judgment rules: the advising agent decides whether these apply. Code checks every other rule.
-BY_AGENT = ["B5", "B12", "B21", "B22", "L3", "L7", "G11", "G18", "C8", "C10"]
+BY_AGENT = ["B5", "B12", "B21", "B22", "L3", "L7", "C8", "C10"]
 
 
 def strictest(results):

@@ -59,7 +59,7 @@ def _cell_text(value, number_format=""):
         return ""
     if isinstance(value, (datetime, date)):
         return value.strftime("%Y-%m-%d")
-    if isinstance(value, float) and "%" in number_format:
+    if isinstance(value, (int, float)) and "%" in number_format:
         return f"{value * 100:g}%"
     if isinstance(value, float) and value == int(value):
         value = int(value)
@@ -138,9 +138,9 @@ def locate(page, place, quote, box, pdf=None):
     items = page["content"].get("blocks") or [c for row in page["content"]["rows"] for c in row]
     want = _squash(quote)
     claimed = re.sub(r"^.*!", "", str(place or "")).strip().lower()
-    if want:
+    for words in filter(None, (want, want[:30] if len(want) > 30 else "")):      # a long quote may run over several lines, so its beginning will do
         for item in sorted(items, key=lambda i: i["ref"].lower() != claimed):   # the claimed place first
-            if want in _squash(item["text"]):
+            if words in _squash(item["text"]):
                 return item["ref"], None, "text"
     return place, None, "missing"
 

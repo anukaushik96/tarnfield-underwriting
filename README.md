@@ -13,7 +13,7 @@ All businesses, people and documents here are invented.
 | Read | Reading agent | Reads each file on its own and lists every fact with its page and exact place |
 | Prove | Code | Finds each quote again in the file's own text, so a click can highlight it |
 | Compare | Code | Adds up values, compares documents, measures dates, looks for gaps and duplicates |
-| Investigate | Checking agent | Looks at pages again with tools, explains each problem, corrects misreadings, drafts one message to the broker |
+| Investigate | Checking agent | Looks at pages again with tools, explains each problem, finds what the reading agent missed, drafts one message to the broker |
 | Answer | **Person** | Settles a value, enters what's missing, approves the message, chooses between two brokers |
 | Advise | Advising agent | Matches the business to the appetite guide, then explains the outcome and the open doubts |
 | Apply the guide | Code | Works out the outcome and who may decide, from numbered rules |
@@ -70,6 +70,7 @@ How well the real agents read is measured in the app itself, on the **Accuracy**
 |---|---|
 | `DATABASE_URL` | The Supabase address from step 1 |
 | `GEMINI_API_KEY` | From Google AI Studio |
+| `GEMINI_MODELS` | Optional. The models to use, in order, separated by commas. The next one takes over when Google says a model is busy |
 | `DEMO_PASSWORD` | The password you give to people who try the demo |
 | `SESSION_SECRET` | A long random text that signs the sign-in cookie. `openssl rand -hex 32` makes one |
 | `CRON_SECRET` | Another long random text. It protects the daily keep-alive call |
@@ -124,6 +125,7 @@ Supabase pauses a free project after about a week without use. `vercel.json` set
 - **Files:** up to 4 MB per upload, because of Vercel's limit on requests. 40 pages per file. iPhone HEIC photos and older `.doc` files are set aside for a person. Attachments are checked for type, passwords and macros, but there is no virus scanner.
 - **Links in emails** are reported and never opened.
 - **Agents move while a page is open.** Vercel's free plan has no background workers, so the browser asks for each next step. If everyone closes the page, work continues when someone returns. A production version would use a queue.
+- **Gemini's free plan** allows a small number of requests per model per day (20 for the newest Flash model when this was written), and models are often busy. One submission takes about 8 to 12 requests. The app starts with the lighter Flash-Lite models, which are quick, and moves to the next model when one is busy. For steady use, turn on billing in Google AI Studio.
 - **Privacy:** Google may use what is sent on Gemini's free plan to improve its products. Use invented data only, or a paid plan.
 - **Accuracy on eight invented samples isn't proof.** Before real use, run it next to the current process on past submissions with known answers.
 

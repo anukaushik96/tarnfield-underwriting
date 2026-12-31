@@ -169,7 +169,7 @@ def describe(case):
             spec = FIELDS[f["field"]]
             where = f"{f['building'].split(',')[0]}, " if f["building"] and spec.scope == "building" else ""
             what = f"{where}{spec.label}: {parse.show(f['field'], f['value'])}"
-        flags = [f"page {f['page_id']}" if f["page_id"] else "", source(f), f["label"] or "", f"{f['confidence']} confidence" if f["confidence"] else ""]
+        flags = [f"P{f['page_id']}" if f["page_id"] else "", source(f), f["label"] or "", f"{f['confidence']} confidence" if f["confidence"] else ""]
         if f["matched"] == "missing" and not f["entered_by"]:
             flags.append("quote not found on the page")
         lines.append(f"[fact {f['id']}] {what} ({'; '.join(x for x in flags if x)})")

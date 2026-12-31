@@ -47,9 +47,10 @@ class Busy(Exception):
     """This model can't answer right now. Another one might."""
 
 
-def ask(instructions, parts, answer: type[BaseModel], tools=(), thinking="low"):
+def ask(instructions, parts, answer: type[BaseModel], tools=(), thinking="low", check=None):
     """Sends text and pictures to Gemini and returns an answer that fits the given shape.
 
+    check(data) may return a list of mistakes. The agent then gets one chance to put them right.
     With tools, the agent may call them as often as it needs, up to MAX_TURNS, before it answers.
     Gemini's models are often too busy to answer, so if one is, the next in the list does the whole task instead.
     """
@@ -60,7 +61,7 @@ def ask(instructions, parts, answer: type[BaseModel], tools=(), thinking="low"):
             if time.time() > deadline - 15:
                 break
             try:
-                done = _converse(model, instructions, parts, answer, tools, thinking, deadline)
+                done = _converse(model, instructions, parts, answer, tools, thinking, deadline, check)
                 if model != _working["model"] or time.time() > _working["until"]:
                     _working.update(model=model, until=time.time() + 300)
                 return done
@@ -71,7 +72,7 @@ def ask(instructions, parts, answer: type[BaseModel], tools=(), thinking="low"):
         time.sleep(wait)
 
 
-def _converse(model, instructions, parts, answer, tools, thinking, deadline):
+def _converse(model, instructions, parts, answer, tools, thinking, deadline, check):
     started, tokens_in, tokens_out, calls = time.time(), 0, 0, []
     history = [{"type": "user_input", "content": [_part(p) for p in parts]}]
     request = dict(
@@ -82,7 +83,10 @@ def _converse(model, instructions, parts, answer, tools, thinking, deadline):
         request["tools"] = [{"type": "function", "name": t.name, "description": t.description, "parameters": t.parameters} for t in tools]
     by_name, retried = {t.name: t for t in tools}, False
 
-    for _ in range(MAX_TURNS):
+    for turn in range(MAX_TURNS):
+        if turn == MAX_TURNS - 2 and calls:        # enough looking: take the tools away and ask for the answer
+            request.pop("tools", None)
+            history.append({"type": "user_input", "content": [{"type": "text", "text": "You have used your tools enough. Give your final answer now."}]})
         reply = _send({**request, "input": history}, max(10, min(100, deadline - time.time())))
         if reply.usage:
             tokens_in += reply.usage.total_input_tokens or 0
@@ -96,11 +100,18 @@ def _converse(model, instructions, parts, answer, tools, thinking, deadline):
                 history.append(_run(by_name.get(call.name), call))
             continue
         try:
-            return Answer(answer.model_validate_json(reply.output_text or ""), model, time.time() - started, tokens_in, tokens_out, calls)
+            data = answer.model_validate_json(reply.output_text or "")
         except ValidationError as error:
             if retried:
                 raise AgentError(f"The agent's answer didn't fit the expected shape ({reply.status}).") from error
             retried = True
+            continue
+        mistakes = check(data) if check and not retried else []
+        if not mistakes:
+            return Answer(data, model, time.time() - started, tokens_in, tokens_out, calls)
+        retried = True
+        history += [s.model_dump(exclude_none=True) for s in steps]
+        history.append({"type": "user_input", "content": [{"type": "text", "text": "Code checked your answer and found mistakes. Correct them and give the whole answer again:\n- " + "\n- ".join(mistakes)}]})
     raise AgentError("The agent used too many steps without finishing.")
 
 

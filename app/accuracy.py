@@ -1,6 +1,5 @@
 """Compares what the agents read from the sample emails with the answer key that was used to make them."""
 import json
-from datetime import date
 
 from . import case as cases
 from . import config, parse
@@ -34,7 +33,7 @@ def measure(c):
 def _compare(case, sample):
     def one_fact(where, field, expected, readings):
         got = [parse.value_of(field, f["value"]) for f in readings]
-        want = date.fromisoformat(expected) if FIELDS[field].kind == "date" else expected
+        want = parse.value_of(field, str(expected))
         if FIELDS[field].kind == "text":
             clean = parse.simple_name if field in ("business_name", "signed_by") else parse.simple
             ok = any(clean(g) == clean(want) for g in got if g) if field != "tax_id" else any(parse.same("tax_id", g, want) for g in got if g)

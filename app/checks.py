@@ -36,11 +36,11 @@ def _disagreements(case):
 
     def compare(field, readings, where=""):
         spec = FIELDS[field]
-        if field == "total_insured_value" or (spec.kind == "text" and field not in COMPARE_TEXT) or any(f["entered_by"] for f in readings):
+        if field in ("total_insured_value", "building_count") or (spec.kind == "text" and field not in COMPARE_TEXT) or any(f["entered_by"] for f in readings):
             return
         different = [readings[0]]
         for f in readings[1:]:
-            same = parse.simple_name(f["value"]) == parse.simple_name(readings[0]["value"]) if field == "business_name" else parse.same(field, f["value"], readings[0]["value"])
+            same = _same_name(f["value"], readings[0]["value"]) if field == "business_name" else parse.same(field, f["value"], readings[0]["value"])
             if not same:
                 different.append(f)
         if len(different) > 1:
@@ -61,6 +61,12 @@ def _disagreements(case):
     if stated is not None and case.value("claims_report_date") and stated != len(case.reported_claims()):
         out.append(finding("conflict", "The number of claims differs", f"A document states {stated}, but the claims report lists {len(case.reported_claims())}.", facts=case.ids("claims_count")))
     return out
+
+
+def _same_name(a, b):
+    """'Redfern & Daughters' is the short form of 'Redfern & Daughters Builders, Inc.'"""
+    a, b = sorted((parse.simple_name(a), parse.simple_name(b)), key=len)
+    return b.startswith(a)
 
 
 def _sums(case):
@@ -86,16 +92,16 @@ def _missing(case, received):
         out.append(finding("waived" if waived else "missing", title, detail, not waived, rule, item, facts))
 
     for rule, field in BUSINESS_NEEDS:
-        if case.fact(field) is None:
+        if case.value(field) is None:
             need(rule, field, f"{FIELDS[field].label} is missing")
-    if case.fact("annual_sales") is None and case.fact("payroll") is None:
+    if case.value("annual_sales") is None and case.value("payroll") is None:
         need("S4", "annual_sales", "Yearly sales or payroll is missing")
     if not case.buildings:
         need("S2", "buildings", "There is no list of buildings and values")
     for b in case.buildings:
-        gaps = [(r, k) for r, k in BUILDING_NEEDS if case.fact(k, b) is None]
+        gaps = [(r, k) for r, k in BUILDING_NEEDS if case.value(k, b) is None]
         if received.year - (case.value("year_built", b) or received.year) > 30:
-            gaps += [("S3", k) for k in ("wiring_year", "plumbing_year", "heating_year") if case.fact(k, b) is None]
+            gaps += [("S3", k) for k in ("wiring_year", "plumbing_year", "heating_year") if case.value(k, b) is None]
         for rule, field in gaps:
             need(rule, f"{field}|{b}", f"{FIELDS[field].label} is missing for {case.name(b)}")
     if case.buildings and not case.insured_values():
@@ -104,11 +110,11 @@ def _missing(case, received):
     kind = case.submission["business_kind"]
     if kind == "restaurant":
         for k in ("extinguishing_system", "cleaning_months"):
-            if case.fact(k) is None:
+            if case.value(k) is None:
                 need("S7", k, f"{FIELDS[k].label} is missing")
-    if (case.value("subcontracted_share") or 0) > 0 and case.fact("subcontractor_insurance") is None:
+    if (case.value("subcontracted_share") or 0) > 0 and case.value("subcontractor_insurance") is None:
         need("S7", "subcontractor_insurance", "Proof that subcontractors are insured is missing")
-    if kind == "manufacturing" and case.fact("products_use") is None:
+    if kind == "manufacturing" and case.value("products_use") is None:
         need("S7", "products_use", "What the products are used for is missing")
 
     report = case.value("claims_report_date")

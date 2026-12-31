@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://localhost:5433/tarnfield")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 # Tried in this order. The next one is used when Google says a model is busy.
-GEMINI_MODELS = os.environ.get("GEMINI_MODELS", "gemini-3.8-flash,gemini-3.7-flash,gemini-3.6-flash,gemini-3.5-flash").split(",")
+GEMINI_MODELS = os.environ.get("GEMINI_MODELS", "gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.6-flash,gemini-3.8-flash").split(",")
 DEMO_PASSWORD = os.environ.get("DEMO_PASSWORD", "")
 SESSION_SECRET = os.environ.get("SESSION_SECRET", "")
 CRON_SECRET = os.environ.get("CRON_SECRET", "")

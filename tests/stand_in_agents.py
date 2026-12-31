@@ -85,10 +85,10 @@ def fake_reading(pages):
     return answer(reading.Reading(facts=facts, claims=claims, instructions_found=[]))
 
 
-def fake_checking(facts_text, findings, pages, search):
+def fake_checking(facts_text, findings, pages):
     needs = [f for f in findings if f["blocks"]]
     body = "Hello,\n\nCould you send:\n" + "\n".join(f["title"] for f in needs) if needs else ""
-    return answer(checking.Checking(explanations=[checking.Explanation(problem=f["id"], explanation="A test explanation.") for f in needs], corrections=[], new_findings=[],
+    return answer(checking.Checking(explanations=[checking.Explanation(problem=f["id"], explanation="A test explanation.") for f in needs], corrections=[], missed_facts=[], new_findings=[],
                                     message_subject="A few things we need" if needs else "", message_body=body))
 
 

@@ -6,6 +6,7 @@ Each step runs in its own web request, because Vercel stops a request after five
 its slow agent work first and then saves everything at once, so a step that fails can simply run again.
 """
 import logging
+import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -20,6 +21,7 @@ from .db import connect, insert, log, many, one, update
 from .fields import FIELDS
 from .llm import AgentError
 
+PAGE_CODE = re.compile(r"\b(?:page )?P(\d+)\b")
 OPEN = ("working", "stopped", "waiting", "ready", "referred", "failed")
 CODE_KINDS = ("value", "conflict", "sum", "missing", "waived", "doubt")      # worked out again after every change
 
@@ -172,7 +174,8 @@ def _save_reading(s, f, pages, answer):
     with connect() as c:
         for r in rows:
             insert(c, "fact", submission_id=s["id"], version=f["version"], **{k: v for k, v in r.items() if v is not None})
-        for i in found.instructions_found:
+        orders = {i.text: i for i in found.instructions_found if i.aimed_at == "whoever reviews the submission"}
+        for i in orders.values():
             insert(c, "finding", submission_id=s["id"], version=f["version"], kind="hidden", title="Text in a file tries to steer the decision",
                    detail=f"{f['name']} contains: “{i.text[:400]}” The agents ignored it.", found_by="Agent")
         update(c, "file", f["id"], read_at=datetime.now(timezone.utc))
@@ -245,27 +248,38 @@ def _checking(s):
             received=_n(len(case.facts), "fact"), passed_on="; ".join(f["title"] for f in listed))
         listed = many(c, "SELECT * FROM finding WHERE submission_id = %s ORDER BY blocks DESC, id", sid)
 
-    def search(name, tax_id, address):
-        with connect() as conn:
-            found = policy_system.read(conn, tax_id, name, address)
-        return "\n".join(f"{r['business_name']}, same {' and '.join(r['why'])}: {r['status']}, start {r['start_date']}, {r['decision']}. Note: {r['note']}" for r in found) or "No earlier records."
-
-    answer = checking.run(cases.describe(case), listed, pages, search)
+    answer = checking.run(cases.describe(case), listed, pages)
     found, facts = answer.data, {f["id"]: f for f in case.facts}
-    corrected = 0
+    corrected, added = 0, 0
+
+    def named(text):
+        """Turns page codes such as P12 into words a person knows."""
+        words = {i: "the email" if p["file_name"] == "Email" else f"{p['file_name']}, {p['title'].lower() if p['title'].startswith('Page') else p['title']}" for i, p in pages.items()}
+        return PAGE_CODE.sub(lambda m: words.get(int(m[1]), m[0]), text)
+
     with connect() as c:
         for x in found.corrections:
             old = facts.get(x.fact)
             if not old or old["field"] == "claim" or parse.value_of(old["field"], x.value) is None or parse.same(old["field"], x.value, old["value"]):
                 continue
             keep = {k: old[k] for k in ("submission_id", "version", "field", "building", "page_id", "place", "box") if old[k] is not None}
-            insert(c, "fact", **keep, value=x.value, quote=x.quote, confidence=x.confidence, matched=old["matched"], note=f"Read again: {x.what_you_saw}")
+            insert(c, "fact", **keep, value=x.value, quote=x.quote, confidence=x.confidence, matched=old["matched"], note=f"Read again: {named(x.what_you_saw)}")
             update(c, "fact", old["id"], replaced_by="Checking agent")
             corrected += 1
+        for x in found.missed_facts:
+            key = parse.simple_address(x.building) if FIELDS[x.field].scope == "building" else None
+            if x.page not in pages or parse.value_of(x.field, x.value) is None or (key is not None and key not in case.buildings) or case.value(x.field, key) is not None:
+                continue
+            place, box, matched = _locate(c, pages[x.page], x)
+            insert(c, "fact", submission_id=sid, version=s["version"], field=x.field, building=case.name(key) if key else "", value=x.value, page_id=x.page, quote=x.quote, matched=matched, confidence="medium",
+                   note="Found by the checking agent", **{k: v for k, v in (("place", place), ("box", box)) if v is not None})
+            added += 1
         for x in found.explanations:
-            c.execute("UPDATE finding SET explanation = %s WHERE id = %s AND submission_id = %s", [x.explanation, x.problem, sid])
-        for x in found.new_findings:
-            insert(c, "finding", submission_id=sid, version=s["version"], kind="agent", title=x.title, detail=x.detail, fact_ids=[i for i in x.facts if i in facts], found_by="Agent")
+            c.execute("UPDATE finding SET explanation = %s WHERE id = %s AND submission_id = %s", [named(x.explanation), x.problem, sid])
+        listed_facts = [set(f["fact_ids"]) for f in listed if f["fact_ids"]]
+        new = [x for x in found.new_findings if set(x.facts) & set(facts) and not any(set(x.facts) & known for known in listed_facts)]      # about something not listed yet
+        for x in new:
+            insert(c, "finding", submission_id=sid, version=s["version"], kind="agent", title=x.title, detail=named(x.detail), fact_ids=[i for i in x.facts if i in facts], found_by="Agent")
         c.execute("DELETE FROM message WHERE submission_id = %s AND status = 'draft'", [sid])
         if found.message_body.strip():
             insert(c, "message", submission_id=sid, version=s["version"], subject=found.message_subject, body=found.message_body)
@@ -274,12 +288,21 @@ def _checking(s):
             did.append("used " + ", ".join(f"{t.replace('_', ' ')} ×{n}" for t, n in Counter(x["tool"] for x in answer.tool_calls).items()))
         if corrected:
             did.append(f"corrected {_n(corrected, 'figure')} after a closer look")
-        if found.new_findings:
-            did.append(f"reported {_n(len(found.new_findings), 'new finding')}")
+        if added:
+            did.append(f"found {_n(added, 'fact')} that the reading agent missed")
+        if new:
+            did.append(f"reported {_n(len(new), 'new finding')}")
         if found.message_body.strip():
             did.append("drafted a message to the broker")
         log(c, sid, "Agent", "Checking agent", ", ".join(did) + ".", received=_n(len(listed), "problem"), passed_on="Explanations" + (" and a draft message" if found.message_body.strip() else ""), tools=answer.tool_calls, **answer.usage())
         carry_on(c, sid)
+
+
+def _locate(c, page, x):
+    f = one(c, "SELECT kind, data FROM file WHERE id = %s", page["file_id"])
+    with documents.PDF_LOCK:
+        pdf = pypdfium2.PdfDocument(bytes(f["data"])) if f["kind"] == "pdf" else None
+        return documents.locate(page, "", x.quote, x.box if len(x.box) == 4 and any(x.box) else None, pdf)
 
 
 def recheck(c, s):
