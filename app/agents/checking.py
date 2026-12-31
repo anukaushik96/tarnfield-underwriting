@@ -43,7 +43,7 @@ class MissedFact(BaseModel):
     value: str = Field(description="Plain digits, YYYY-MM-DD, Yes, No, or text")
     quote: str = Field(description="The value exactly as it appears on the page")
     page: int = Field(description="The number in the page's code")
-    box: list[int] = Field(description="[top, left, bottom, right] on a scale of 0 to 1000")
+    box_2d: list[int] = Field(description="[ymin, xmin, ymax, xmax] on a scale of 0 to 1000")
 
 
 class NewFinding(BaseModel):
@@ -63,16 +63,16 @@ class Checking(BaseModel):
 
 def run(facts_text, findings, pages):
     """pages: {id: page}."""
-    def look_closer(page, box):
+    def look_closer(page, box_2d):
         p = pages[int(page)]
         if p["form"] != "image":
             return "That page isn't a picture. Use read_page."
-        return [{"text": f"Close-up of page {page}:"}, {"image": documents.crop(bytes(p["image"]), box), "resolution": "high"}]
+        return [{"text": f"Close-up of page {page}:"}, {"image": documents.crop(bytes(p["image"]), box_2d), "resolution": "high"}]
 
     tools = [
         llm.Tool("look_closer", "Shows an enlarged part of a scanned page, PDF page or photo.",
                  {"type": "object", "properties": {"page": {"type": "integer", "description": "The number in the page's code, such as 12 for P12"},
-                  "box": {"type": "array", "items": {"type": "integer"}, "description": "[top, left, bottom, right] on a scale of 0 to 1000"}}, "required": ["page", "box"]}, look_closer),
+                  "box_2d": {"type": "array", "items": {"type": "integer"}, "description": "[ymin, xmin, ymax, xmax] on a scale of 0 to 1000"}}, "required": ["page", "box_2d"]}, look_closer),
         llm.Tool("read_page", "Shows one whole page with its text.",
                  {"type": "object", "properties": {"page": {"type": "integer"}}, "required": ["page"]}, lambda page: documents.for_agent(pages[int(page)])),
     ]

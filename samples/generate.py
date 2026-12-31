@@ -340,8 +340,7 @@ def answer_key(s):
     if e := s.get("email_only_claim"): claims.append(dict(date=e["date"], total=e["amount"], email_only=True))
     return dict(id=s["id"], title=s["title"], shows=s["shows"], expected=s["expected"], facts=facts,
                 insured_value=dict(schedule=total_insured_value(s), form=total_insured_value(s, True)),
-                buildings=[{k: b[k] for k in ("address", "state", "construction", "year_built", "stories", "protection_grade", "building_value",
-                                              "contents_value", "income_value", "location_total")} for b in s["buildings"]], claims=claims)
+                buildings=[{k: b[k] for k, _ in BUILDING_COLUMNS if k != "use"} for b in s["buildings"]], claims=claims)     # "use" is worded freely, so it's checked by eye
 
 
 def main():

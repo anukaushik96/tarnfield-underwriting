@@ -34,7 +34,8 @@ function showFact(id) {
   const page = $('#page-' + s.page), sheet = $('.sheet', page);
   let mark;
   if (s.box && $('img', page)) {
-    const [top, left, bottom, right] = s.box.map(v => v / 10);
+    let [top, left, bottom, right] = s.box.map(v => v / 10);
+    if (s.matched !== 'text') { top -= 1; bottom += 1; right += 1; }   // on a picture the agent's aim is close, not exact
     mark = $('i', sheet);
     mark.hidden = false;
     mark.className = 'hit';
@@ -43,7 +44,7 @@ function showFact(id) {
     mark = $(`[data-ref="${CSS.escape(s.place)}"]`, page);
     mark?.classList.add('hit');
   }
-  const how = { text: "Found in the file's own text.", image: 'Read from a picture, so check it by eye.', missing: "Code couldn't find these words on the page. Check it by eye." }[s.matched] || '';
+  const how = { text: "Found in the file's own text.", image: 'Read from a picture, so the box shows roughly where. Check it by eye.', missing: "Code couldn't find these words on the page. Check it by eye." }[s.matched] || '';
   $('.spot').textContent = `${s.source}. ${s.quote ? '“' + s.quote + '”. ' : ''}${how}`;
   if (innerWidth < 1100) $('.docs').scrollIntoView({ behavior: 'smooth' });
   const img = $('img', page), center = () => {

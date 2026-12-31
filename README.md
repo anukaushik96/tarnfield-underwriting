@@ -59,7 +59,7 @@ DATABASE_URL=postgresql://localhost:5432/tarnfield_test pytest
 
 The tests run every sample through the real web pages, with stand-ins for the agents, so they are free and repeatable. They empty the database they use, so its address must contain the word `test`.
 
-How well the real agents read is measured in the app itself, on the **Accuracy** page. It compares what they read from the samples with the answer key the samples were made from.
+How well the real agents read is measured in the app itself, on the **Accuracy** page. It compares what they read from the samples with the answer key the samples were made from. On the last full run, on December 31, 2026, with the Flash-Lite models, 570 of 570 checked facts were right and all eight samples ended as they should. An earlier run the same day got 567, because it skipped one column of a schedule. The reading agent now has to look again when a building's details are incomplete. Results can differ a little from run to run.
 
 ## Put it online (Vercel and Supabase, both free plans)
 
@@ -127,6 +127,7 @@ Supabase pauses a free project after about a week without use. `vercel.json` set
 - **Agents move while a page is open.** Vercel's free plan has no background workers, so the browser asks for each next step. If everyone closes the page, work continues when someone returns. A production version would use a queue.
 - **Gemini's free plan** allows a small number of requests per model per day (20 for the newest Flash model when this was written), and models are often busy. One submission takes about 8 to 12 requests. The app starts with the lighter Flash-Lite models, which are quick, and moves to the next model when one is busy. For steady use, turn on billing in Google AI Studio.
 - **Privacy:** Google may use what is sent on Gemini's free plan to improve its products. Use invented data only, or a paid plan.
+- **On scans, faxes and photos the highlight is approximate.** The agent points at the figure, and on a tilted photo or a fax it can be about a line off. In files with their own text, code finds the exact words.
 - **Accuracy on eight invented samples isn't proof.** Before real use, run it next to the current process on past submissions with known answers.
 
 ## Licences

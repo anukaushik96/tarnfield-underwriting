@@ -82,7 +82,7 @@ _L = [
     ("sprinklers", "Sprinklers", "yesno", ""),
     ("burglar_alarm", "Burglar alarm", "text", "Such as central station, local or none"),
     ("fire_alarm", "Fire alarm", "yesno", ""),
-    ("occupancy", "Share in use", "percent", ""),
+    ("occupancy", "Share in use", "percent", "How much of the building is occupied, such as % in use or Occupied"),
     ("roof_type", "Roof type", "text", ""),
     ("roof_year", "Roof year", "year", "Year the roof was put on or replaced"),
     ("protection_grade", "Fire protection grade", "number", "1 to 10, also called PPC"),

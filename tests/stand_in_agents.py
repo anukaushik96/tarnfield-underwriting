@@ -54,10 +54,10 @@ def fake_reading(pages):
     own_schedule = any(kind in f for f in s["files"] for kind in ("schedule", "csv", "rows", "titled", "sheets"))
 
     def fact(page, field, value, building=""):
-        facts.append(reading.Fact(field=field, building=building, value=str(value), quote=str(value), page=page["id"], place="", box=[100, 100, 130, 300], confidence="high"))
+        facts.append(reading.Fact(field=field, building=building, value=str(value), quote=str(value), page=page["id"], place="", box_2d=[100, 100, 130, 300], confidence="high"))
 
     def claim(page, date, kind, what, paid, reserved, status, storm=False):
-        claims.append(reading.Claim(date=date, kind=kind, what_happened=what, paid=paid, reserved=reserved, status=status, catastrophe=storm, quote=what, page=page["id"], place="", box=[0] * 4))
+        claims.append(reading.Claim(date=date, kind=kind, what_happened=what, paid=paid, reserved=reserved, status=status, catastrophe=storm, quote=what, page=page["id"], place="", box_2d=[0] * 4))
 
     for p in pages:
         label = label_of(p)

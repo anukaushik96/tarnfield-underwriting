@@ -163,7 +163,7 @@ def _save_reading(s, f, pages, answer):
         pdf = pypdfium2.PdfDocument(bytes(f["data"])) if f["kind"] == "pdf" else None
         for x in [*found.facts, *found.claims]:
             page = known.get(x.page) or pages[0]
-            box = x.box if len(x.box) == 4 and any(x.box) else None
+            box = x.box_2d if len(x.box_2d) == 4 and any(x.box_2d) else None
             place, box, matched = documents.locate(page, x.place, x.quote, box, pdf)
             row = dict(page_id=page["id"], place=place, quote=x.quote, box=box, matched=matched)
             if hasattr(x, "field"):
@@ -302,7 +302,7 @@ def _locate(c, page, x):
     f = one(c, "SELECT kind, data FROM file WHERE id = %s", page["file_id"])
     with documents.PDF_LOCK:
         pdf = pypdfium2.PdfDocument(bytes(f["data"])) if f["kind"] == "pdf" else None
-        return documents.locate(page, "", x.quote, x.box if len(x.box) == 4 and any(x.box) else None, pdf)
+        return documents.locate(page, "", x.quote, x.box_2d if len(x.box_2d) == 4 and any(x.box_2d) else None, pdf)
 
 
 def recheck(c, s):
