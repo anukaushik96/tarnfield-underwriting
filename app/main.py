@@ -670,8 +670,7 @@ def records(request: Request, user: Annotated[dict, role("authority", "super")],
     if status in STATUS:
         where.append("s.status=%s")
         params.append(status)
-    return page(request, "records.html", user, rows=queue(request, "page", " and ".join(where), params, "s.id desc"), find=find, status=status,
-                events=part(request, "events", must("select count(*) n from audit_events")["n"], lambda limit, offset: q("select a.*, s.ref from audit_events a left join submissions s on s.id=a.submission_id order by a.id desc limit %s offset %s", [limit, offset]), 50))
+    return page(request, "records.html", user, rows=queue(request, "page", " and ".join(where), params, "s.id desc"), find=find, status=status)
 
 
 @app.get("/records.csv")
