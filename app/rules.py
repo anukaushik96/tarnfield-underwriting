@@ -1,6 +1,6 @@
 """Checks that must never depend on a model. Pure functions, covered by tests/test_rules.py."""
 import re
-from datetime import date, datetime
+from datetime import date
 from difflib import SequenceMatcher
 
 from .guide import STANCE, classify, money, stance
@@ -20,12 +20,58 @@ def num(s) -> float | None:
     return float(m[0]) * mult
 
 
-def to_date(s) -> date | None:
-    for f in ("%Y-%m-%d", "%m/%d/%Y"):
+_MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+_MONTH = r"(?P<{}>jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b\.?"
+_SEP = r"[ \t\xa0]*[-/.,\u2010-\u2015 \t\xa0][ \t\xa0]*"
+_YEAR = rf"(?:{_SEP}(?:\d{{4}})|[ \t\xa0]*[-/.,'\u2019\u2010-\u2015][ \t\xa0]*'?\d{{2}})(?![\d:])"  # two digits only after a mark, so that "February 1 12:01 AM" has no year
+_DATE = re.compile("|".join((
+    rf"(?<!\d)(?P<y1>\d{{4}}){_SEP}(?P<m1>\d{{1,2}}){_SEP}(?P<d1>\d{{1,2}})(?!\d)",  # 2028-02-01
+    rf"(?<!\d)(?P<m2>\d{{1,2}}){_SEP}(?P<d2>\d{{1,2}}){_SEP}(?P<y2>\d{{4}}|'?\d{{2}})(?![\d:])",  # 02/01/2028, 2-1-28, 02 01 2028
+    rf"(?<!\d)(?P<m3>\d{{2}})(?P<d3>\d{{2}})(?:{_SEP})?(?P<y3>(?:19|20)\d{{2}})(?!\d)",  # 02012028, 0201 2028
+    r"(?<!\d)(?P<y4>(?:19|20)\d{2})(?P<m4>\d{2})(?P<d4>\d{2})(?!\d)",  # 20280201
+    rf"(?<!\d)(?P<y5>\d{{4}}){_SEP}{_MONTH.format('m5')}{_SEP}(?P<d5>\d{{1,2}})(?:st|nd|rd|th)?(?!\d)",  # 2028 Feb 1
+    rf"\b{_MONTH.format('m6')}(?:{_SEP})?(?P<d6>\d{{1,2}})(?:st|nd|rd|th)?(?![\d:])(?P<y6>{_YEAR})?",  # February 1st, 2028
+    rf"(?<!\d)(?P<d7>\d{{1,2}})(?:st|nd|rd|th)?(?:{_SEP})?(?:day )?(?:of )?{_MONTH.format('m7')}(?P<y7>{_YEAR})?",  # 1-Feb-28, 1st day of February, 2028
+)), re.I)
+
+
+def _read(m: re.Match, near: date | None) -> date | None:
+    n = (m.lastgroup or "")[-1]  # every style ends in its own number
+    got = {k[0]: v for k, v in m.groupdict().items() if v and k[1] == n}
+    month, day = got["m"], int(got["d"])
+    month = int(month) if month.isdigit() else _MONTHS.index(month[:3].lower()) + 1
+    if got["m"].isdigit() and month > 12 >= day:  # 15/02/2028 can only be the day first. 01/02/2028 is read the US way, 2 January
+        month, day = day, month
+    year = re.sub(r"\D", "", got.get("y", ""))
+    if year:
+        years = [int(year) if len(year) == 4 else int(year) + (1900 if int(year) > 68 else 2000)]
+    else:  # "February 1": the first one that is not well before the email
+        years = [near.year - 1, near.year, near.year + 1] if near else []
+    for y in years:
         try:
-            return datetime.strptime(str(s).strip(), f).date()
+            on = date(y, month, day)
         except ValueError:
-            pass
+            continue
+        if 1900 <= y <= 2100 and (year or near and (near - on).days <= 30):
+            return on
+    return None
+
+
+def to_date(s) -> date | None:
+    """A date in any common style. Nothing else may stand beside it, except the day of the week."""
+    m = _DATE.fullmatch(re.sub(r"^(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+", "", str(s).strip(), flags=re.I))
+    return _read(m, None) if m else None
+
+
+_STARTS = re.compile(r"(?P<label>\b(?:effective|eff\.?|inception|commencement|start(?:ing)?) date\b|\b(?:cover|coverage|policy|insurance) (?:to )?(?:starts?|begins?|effective|incepts?)\b)[^\n]{0,40}?(?:\n[^\n\d]{0,12}?)?(?:" + re.sub(r"\?P<(\w+)>", "", _DATE.pattern) + ")", re.I)
+_OTHER_COVER = re.compile(r"\b(?:prior|current|previous|expiring|existing|present|retroactive|last)\b[^\n.]{0,25}$", re.I)
+
+
+def cover_start(text: str, near: date | None = None) -> date | None:
+    """The date the cover should start, as written on an application form. near: when it was sent, for a date without a year."""
+    for m in _STARTS.finditer(text):
+        if (d := _DATE.search(text, m.end("label"))) and not _OTHER_COVER.search(text[max(0, m.start() - 40):d.start()]) and (on := _read(d, near)):
+            return on
     return None
 
 

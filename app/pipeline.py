@@ -15,7 +15,7 @@ from . import agents, history, inbox, phishing, policy, replies
 from . import documents as docs
 from .db import audit, must, one, q, set_setting, setting, tx
 from .guide import classify, money, relevant
-from .rules import address_key, against_history, allowed_outcomes, check_rules, incurred, mentions, more_rules, name_key, relate, same_name, SAME_REQUEST_DAYS, same_request, schedule_total, tax_key, tells_of_others, to_date, total_value
+from .rules import address_key, against_history, allowed_outcomes, check_rules, cover_start, incurred, mentions, more_rules, name_key, relate, same_name, SAME_REQUEST_DAYS, same_request, schedule_total, tax_key, tells_of_others, to_date, total_value
 
 LEASE = "4 minutes 50 seconds"  # just under the longest a request may run
 MAX_ATTEMPTS = 3
@@ -82,7 +82,7 @@ def _apply_new_checks():
         return
     for s in q("select id,status from submissions where effective is null"):
         v = one("select value from extracted_values where submission_id=%s and field='effective_date' and current", [s["id"]])
-        q("update submissions set effective=%s where id=%s", [_date(v and v["value"]), s["id"]])
+        q("update submissions set effective=%s where id=%s", [to_date(v and v["value"]), s["id"]])
     for s in q("select id from submissions where status = any(%s) and stage='done' order by id", [list(OPEN)]):
         recheck(s["id"])
         draft = one("select * from broker_requests where submission_id=%s and status='draft' order by id desc limit 1", [s["id"]])
@@ -227,17 +227,15 @@ def _only_thanks(m: dict, thread: dict) -> bool:
 
 FINISHED = ("quoted", "declined", "closed")
 TAX_ID = re.compile(r"\b\d{2}-\d{7}\b")
-STARTS = re.compile(r"effective date[^\d\n]{0,30}(\d{4}-\d\d-\d\d|\d{1,2}/\d{1,2}/\d{4})", re.I)
 
 
-def _forms(files: list[tuple[str, list[dict]]]) -> list[dict]:
+def _forms(files: list[tuple[str, list[dict]]], sent: date) -> list[dict]:
     """What code can read on the application forms, before any agent does: the business, tax IDs and the cover date."""
     out = []
     for filename, pages in files:
         if name := docs.applicant({"pages": pages}, filename):
             text = "\n".join(p["text"] for p in pages)
-            starts = STARTS.search(text)
-            out.append({"insured": name, "name": name_key(name), "tax": {tax_key(x) for x in TAX_ID.findall(text)}, "effective": to_date(starts[1]) if starts else None})
+            out.append({"insured": name, "name": name_key(name), "tax": {tax_key(x) for x in TAX_ID.findall(text)}, "effective": cover_start(text, sent)})
     return out
 
 
@@ -248,7 +246,7 @@ def _sent_before(c, m: dict, parsed: list) -> dict | None:
     """The submission this broker already has with us for the same business and the same request, if code can tell before an agent reads anything.
     The application form says it best. Without one that code can read, the business may be named in the files, the subject or the message.
     A scan that nobody names opens its own submission, unless it is the very same file again, and the two are compared after the Reader."""
-    forms, sent = _forms([(f["filename"], p["pages"]) for f, p in parsed]), {f["sha256"] for f in m["files"]}
+    forms, sent = _forms([(f["filename"], p["pages"]) for f, p in parsed], m["received_at"].date()), {f["sha256"] for f in m["files"]}
     files_say = "\n".join(f"{f['filename']}\n{p['pages'][0]['text'] if p['pages'] else ''}" for f, p in parsed)  # a file says whose it is on its first page
     sender_says = "" if ANOTHER.search(said := f"{m['subject']}\n{replies.typed(m)}") else said  # "a new client, similar to ..." is not about the business it names
     tax_ids = {tax_key(x) for x in TAX_ID.findall(files_say)}
@@ -260,7 +258,7 @@ def _sent_before(c, m: dict, parsed: list) -> dict | None:
         tax = one("select value from extracted_values where submission_id=%s and field='tax_id' and current order by id desc limit 1", [s["id"]], c)
         known = {"names": [s["insured"]], "tax": tax_key(tax["value"] if tax else ""), "effective": s["effective"]}
         if s["insured"] in UNNAMED:  # not read yet, so its form is compared instead
-            theirs = _forms([(d["filename"], q("select text from document_pages where document_id=%s order by page", [d["id"]], c)) for d in files])
+            theirs = _forms([(d["filename"], q("select text from document_pages where document_id=%s order by page", [d["id"]], c)) for d in files], s["received_at"].date())
             known = {"names": [x["insured"] for x in theirs], "tax": "", "effective": next((x["effective"] for x in theirs if x["effective"]), None)}
         if forms:
             keys = {name_key(n) for n in known["names"]} - {""}
@@ -557,19 +555,12 @@ def read(sid: int):
             if k.document in ids:
                 q("update documents set kind=%s where id=%s", [k.kind, ids[k.document]], c)
         got = {r["field"]: r["value"] for r in q("select field,value from extracted_values where submission_id=%s and current", [sid], c)}
-        q("update submissions set insured=%s, state=%s, need_by=%s, effective=%s, stage='analyse' where id=%s", [got.get("insured_name") or UNNAMED[1], got.get("state"), _date(got.get("need_by")), _date(got.get("effective_date")), sid], c)
+        q("update submissions set insured=%s, state=%s, need_by=%s, effective=%s, stage='analyse' where id=%s", [got.get("insured_name") or UNNAMED[1], got.get("state"), to_date(got.get("need_by")), to_date(got.get("effective_date")), sid], c)
         checks = q("select check_result, count(*) n from extracted_values where submission_id=%s and current group by 1", [sid], c)
         audit("Reader agent", "Documents read", submission=sid, detail={r["check_result"]: r["n"] for r in checks} | {"locations": len(d.locations), "claims": len(d.claims)}, c=c)
     history.link(sid)
     recheck(sid)
     recheck_linked(sid)
-
-
-def _date(s) -> date | None:
-    try:
-        return date.fromisoformat(str(s))
-    except ValueError:
-        return None
 
 
 def _analyse(sid: int, earlier: tuple[dict, str] | None = None) -> agents.Analysis:

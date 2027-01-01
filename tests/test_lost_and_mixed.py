@@ -751,3 +751,20 @@ def test_the_files_say_best_which_business_it_is(world):
     e = mail("c", "Starling Display Company, and also this", body="Please see attached", files=[LOSS_RUNS])
     run_all()
     assert held_ref(e) == must("select ref from submissions where insured ilike 'larkfield%%'")["ref"]
+
+
+@pytest.mark.parametrize("written,held", [("February 1, 2028", False), ("1 Feb 2028", False), ("2/1/28", False), ("February 1, 2027", True), ("Feb 1", True)])
+def test_next_years_form_is_not_a_repeat_however_the_date_is_written(world, monkeypatch, written, held):
+    mail("a", "New submission", files=[APPLICATION])
+    run_all()
+    real = pipeline.docs.parse
+
+    def other_date(*a):
+        p = real(*a)
+        for page in p["pages"]:
+            page["text"] = page["text"].replace("02/01/2027", written)
+        return p
+    monkeypatch.setattr(pipeline.docs, "parse", other_date)
+    e = mail("b", "Larkfield", files=[APPLICATION])
+    run_all()
+    assert verdict(e) == ("held" if held else "clear")

@@ -90,7 +90,7 @@ def correct(user: dict, ref: str, field: str, value: str, note: str):
     start = to_date(value) if field == "effective_date" else None
     if field == "effective_date":
         if not start:
-            raise NotAllowed("Enter the date as year-month-day, for example 2027-02-01.")
+            raise NotAllowed("Enter a date, for example February 1, 2027.")
         value = start.isoformat()
     if field == "tax_id" and not tax_key(value):
         raise NotAllowed("A federal tax ID has nine digits.")

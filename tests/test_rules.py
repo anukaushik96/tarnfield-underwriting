@@ -1,7 +1,9 @@
 from datetime import date
 
+import pytest
+
 from app.guide import RULES
-from app.rules import address_key, allowed_outcomes, check_rules, name_key, num, relate, tells_of_others, total_value
+from app.rules import address_key, allowed_outcomes, check_rules, cover_start, name_key, num, relate, tells_of_others, to_date, total_value
 
 LOC = {"address": "1 Main St", "state": "OH", "construction": "Masonry", "year_built": 1999, "occupancy": "Office", "sprinklered": True, "building_value": 5e6, "contents_value": 3e6, "other_value": 0}
 VALUES = {"insured_name": "A", "operations": "Metal parts", "revenue": "20000000", "subcontracted_cost": "0", "signed_by": "B", "state": "OH", "application_tiv": "8000000", "gl_occurrence_limit": "1000000", "loss_run_valuation_date": "2026-12-01", "loss_run_years": "2022-2026"}
@@ -98,3 +100,24 @@ def test_a_business_is_recognised_by_whole_words():
         assert mentions(text, name), text
     for text, name in (("Larkfield Foods", "Larkfield Precision Components Inc"), ("The crown of the roof", "Crown LLC"), ("Bluestone Partners", "Stone Partners"), ("Anything", ""), ("Inc", "Inc")):
         assert not mentions(text, name), text
+
+
+@pytest.mark.parametrize("text", ["2028-02-01", "2028/2/1", "20280201", "02/01/2028", "2/1/2028", "2/1/28", "02-01-2028", "02.01.2028", "02 01 2028", "0201 2028", "02012028", "Feb 1, 2028", "Feb. 1 2028", "FEBRUARY 1, 2028",
+    "February 1st, 2028", "February 1 2028", "Tuesday, February 1, 2028", "1 Feb 2028", "1-Feb-28", "01-FEB-2028", "1st of February 2028", "1st day of February, 2028", "2028 Feb 1", "Feb 1 '28", "Feb 1, 28"])
+def test_every_way_of_writing_a_date_is_read(text):
+    assert to_date(text) == date(2028, 2, 1)
+    assert cover_start(f"Business started 1987\nProposed effective date: {text} at 12:01 AM\nSigned 12/01/2026") == date(2028, 2, 1)
+
+
+def test_dates_that_need_care():
+    assert to_date("15/02/2028") == date(2028, 2, 15) and to_date("01/02/2028") == date(2028, 1, 2)  # US order, unless it cannot be
+    assert to_date("3/14/98") == date(1998, 3, 14)
+    for bad in (None, "", "2028", "02/30/2028", "13/13/2028", "On file", "February 2028", "Feb 1", "2022 to 2026", "about 02/01/2028", "404-555-0123", "Maybe 1 of 2"):
+        assert to_date(bad) is None, bad
+    sent = date(2026, 12, 20)
+    assert cover_start("Effective date February 1", sent) == date(2027, 2, 1) == cover_start("Coverage starts 1 Feb 12:01 AM", sent)
+    assert cover_start("Effective date: Dec 15", sent) == date(2026, 12, 15)
+    assert cover_start("Current policy effective date 02/01/2026\nProposed effective date | Feb 1, 2027") == date(2027, 2, 1)
+    assert cover_start("Effective date of prior policy 02/01/2026\nEffective date 02/01/2027") == date(2027, 2, 1)
+    assert cover_start("Proposed effective date\nFebruary 1, 2027") == date(2027, 2, 1)
+    assert cover_start("Effective date: to be agreed\nBusiness started 1987\nSigned 12/01/2026") is None
