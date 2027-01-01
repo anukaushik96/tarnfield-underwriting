@@ -23,7 +23,7 @@ A step that fails is retried. After the allowed attempts, the file goes to a per
 | Security | Email text, headers, links, attachment names | Legitimate, suspicious or phishing | Can only add a reason to hold |
 | Reader | Documents, including scans | Details, each with page and quote | Code finds the quote on the page |
 | Analyst | Record, documents, guide clauses; tools for rules, policies, similar files and re-reading a page | Outcome, reasons both ways, findings, broker draft | Must use the tools; code overrules a forbidden outcome |
-| Reviewer | Documents, record, analysis, rule findings | Agree or challenge | Starts on a different model |
+| Reviewer | Documents, record, analysis, rule findings, and what the policy system and similar files returned to the Analyst | Agree or challenge | Starts on a different model; code sends it back if it calls a policy on record invented |
 
 Each agent returns a structured answer. Every run is stored with its model, prompt, steps, output and token count.
 
