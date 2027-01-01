@@ -316,15 +316,18 @@ def next_step(user: dict, c: dict, can: dict, over: bool, same: list, links: lis
     s, rec = c["s"], c["rec"]
     suggest = MEANS[rec["outcome"]] if rec and s["stage"] != "failed" else ""
     red = "the red point" if len(stops) == 1 else f"the {len(stops)} red points"
-    two = any(r["relation"] == "duplicate" and r["sure"] and r["status"] != "preparing" for r in same)
+    pair = [r for r in same if r["relation"] == "duplicate" and r["sure"] and r["status"] != "preparing"]
+    theirs = next((r for r in pair if r["status"] in ("underwriter", "referred")), None) if user["role"] == "assistant" else None  # then it is not the assistant's choice
     if can["choose"]:
         actions_ = [("decide", "Decide")] if can["decide"] else [("ask", "Ask the broker"), ("pass", "Pass to an underwriter"), ("files", "Add files")]
         if s["status"] == "waiting_broker":
             actions_ = actions_[1:]
-        if s["stage"] == "hold":
-            actions_ = [a for a in actions_ if a[0] != "pass"]
-        if two:
-            text, why, main = "Next: choose which submission to work with", "Two brokers sent this business. Both files are paused until you choose." + (" The agents have read this one. They analyse it only if you keep it." if s["stage"] == "hold" else ""), "choose"
+        if theirs:
+            text, why, main = "Next: pass it to the underwriter", f"Another broker sent this business too, and {theirs['ref']} is already with {'an underwriter' if theirs['status'] == 'underwriter' else 'higher authority'}, so they choose.", "pass"
+        elif pair:  # one thing to do here, so nothing else competes with it
+            names = {"ask": "Not sure? Ask the broker for a signed letter", "decide": "Decide something else"}
+            actions_ = [(k, names[k]) for k, _ in actions_ if k in names]
+            text, why, main = "Next: choose a broker", "Two brokers sent this business. Both files are paused until you keep one." + (" The agents analyse this file only if you keep it." if s["stage"] == "hold" else ""), "choose"
         elif can["decide"]:
             main = "decide"
             if over:
@@ -345,7 +348,7 @@ def next_step(user: dict, c: dict, can: dict, over: bool, same: list, links: lis
             text, why, main = "Next: ask the broker", "The message is drafted. Nothing is sent until you approve it." if draft else "Something is missing or does not add up.", "ask"
         else:
             text, why, main = "Next: pass it to an underwriter", f"{suggest} An underwriter decides.", "pass"
-        return {"text": text, "why": why, "main": main, "actions": actions_}
+        return {"text": text, "why": why, "main": main, "actions": actions_, "pair": pair}
     wait = {"assistant": "An assistant is getting this ready", "waiting_broker": "Waiting for the broker's reply", "underwriter": f"{s['owner']} is deciding", "referred": "A higher authority is deciding"}.get(s["status"])
     if wait and s["stage"] == "hold" and s["status"] == "assistant":
         return {"text": "Paused: an assistant must choose between two brokers", "why": "Both sent this business. The agents analyse only the one that is kept.", "main": None, "actions": []}

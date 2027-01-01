@@ -456,8 +456,10 @@ def test_choosing_through_the_browser(world):
     first, second, word = sub("01-clean-manufacturer"), sub("07-duplicate"), sub("13-word-and-shared-link")
     c = signed_in("Maya")
     assert "Cover starts" in c.get("/work").text
-    assert "Which one do we work with?" in c.get(f"/s/{first['ref']}").text
+    page = c.get(f"/s/{first['ref']}").text
+    assert "Keep the chosen broker, close the other file" in page and 'data-open="pass"' not in page and 'data-open="files"' not in page
     r = c.post(f"/s/{first['ref']}/choose", data={"other": second["ref"], "keep": first["ref"], "note": "Signed letter names Harbor & Pine"})
+    assert "signed by Larkfield Precision Components Inc, that names your firm" in page and "Priya" not in page.split('id="do-ask"')[1].split("</form>")[0]
     assert r.status_code == 303 and "Open it again" in c.get(f"/s/{second['ref']}").text
     assert "Shared on Google Drive" in c.get(f"/s/{word['ref']}").text
     doc = must("select id from documents where submission_id=%s and filename='application.docx'", [word["id"]])["id"]
@@ -510,7 +512,7 @@ def test_a_duplicate_is_read_but_not_analysed_until_a_person_chooses(world):
         with pytest.raises(NotAllowed):
             refused()
     c = signed_in("Maya")
-    assert "They analyse it only if you keep it" in c.get(f"/s/{second['ref']}").text and c.get("/work").text.count("Choose a broker first") == 2  # both are paused
+    assert "The agents analyse this file only if you keep it" in c.get(f"/s/{second['ref']}").text and c.get("/work").text.count("Choose a broker first") == 2  # both are paused
     assert "Paused: an assistant must choose" in signed_in("Sam").get(f"/s/{second['ref']}").text
     assert "Waiting for a choice of broker" in signed_in("Sam").get("/admin/quality").text
     actions.choose_broker(maya, first["ref"], second["ref"], first["ref"], "Signed letter names Harbor & Pine")
@@ -532,6 +534,8 @@ def test_a_held_duplicate_is_analysed_once_an_underwriter_has_the_other(world):
     run_all()
     now = sub("07-duplicate")
     assert (now["stage"], now["status"]) == ("done", "assistant") and open_points(second["id"])
+    assert "Next: pass it to the underwriter" in signed_in("Maya").get(f"/s/{second['ref']}").text  # not hers to choose any more
+    assert "Keep the chosen broker" in signed_in("Tom").get(f"/s/{first['ref']}").text
 
 
 def test_a_held_file_goes_on_when_it_turns_out_to_be_another_business(world):
