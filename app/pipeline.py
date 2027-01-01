@@ -161,7 +161,7 @@ def accept(email_id: int, actor: Any = "System"):
     """An email that passed (or that a person released) becomes a submission, or joins the one it answers."""
     m = inbox.load(email_id)
     parsed = [(f, docs.parse(f["content"], f["mime"])) for f in m["files"]]
-    thread = inbox.find_thread(m["subject"])
+    thread = inbox.find_thread(m)
     joins = thread and phishing.same_sender(thread["broker_email"], m["from_addr"]) and thread["status"] not in ("quoted", "declined", "closed")
     guide = must("select max(version) v from guide_versions")["v"]
     with tx() as c:
@@ -180,6 +180,11 @@ def accept(email_id: int, actor: Any = "System"):
                 q("insert into document_pages(document_id,page,label,text,cells) values (%s,%s,%s,%s,%s) on conflict do nothing",
                   [f["id"], pg["page"], pg["label"], pg["text"].replace("\x00", ""), Jsonb(pg["cells"]) if pg.get("cells") else None], c)
         audit(actor, "Reply added to submission" if joins else "Submission opened", submission=sid, email=email_id, detail={"files": len(parsed)}, c=c)
+    if not joins:
+        try:
+            inbox.send_receipt(sid)
+        except Exception as e:  # a receipt must never stop a submission
+            audit("System", "Reference could not be sent", submission=sid, detail={"why": type(e).__name__})
     return sid
 
 

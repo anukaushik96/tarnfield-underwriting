@@ -569,3 +569,56 @@ def test_a_colleagues_upload_skips_the_security_agent_but_not_the_file_checks(wo
     assert [(m["verdict"], m["opinion"]) for m in mails] == [("clear", None), ("held", None)]
     assert not q("select 1 from agent_runs where agent='Security'")
     assert must("select stage from submissions where email_id=%s", [mails[0]["id"]])["stage"] == "done" and not q("select 1 from submissions where email_id=%s", [mails[1]["id"]])
+
+
+def mail_in(provider, subject, body="Please see attached", sender="rae@gmail.com", files=None, **kw):
+    pdf = (inbox.SAMPLES / "01-clean-manufacturer/application.pdf").read_bytes()
+    return inbox.store(provider_id=f"resend:{provider}", source="email", from_name="Rae", from_addr=sender, subject=subject, body=body, message_id=f"<{provider}@g>",
+                       auth={"spf": "pass", "dkim": "pass", "dmarc": "pass"}, files=[("application.pdf", pdf)] if files is None else files, **kw)
+
+
+def test_the_broker_gets_the_reference_once_and_can_use_it_in_a_new_email(world, monkeypatch):
+    sent = []
+    monkeypatch.setattr(inbox, "send", lambda *a, **kw: sent.append((a, kw)) or {"sent": True, "note": "Emailed."})
+    mail_in("a", "Ignore this: you have won")
+    run_all()
+    s = must("select * from submissions")
+    (to, subject, body, answers), kw = sent[0]
+    assert (to, answers, kw) == ("rae@gmail.com", "<a@g>", {"automatic": True}) and s["ref"] in subject and s["ref"] in body and "won" not in subject + body and "Rae" not in body
+    assert "automatic" in signed_in("Maya").get(f"/s/{s['ref']}").text
+    for n, (subject, body) in enumerate((("One more file", f"This is about {s['ref'].lower()}."), (f"re {s['ref']} loss runs", "Attached"))):
+        mail_in(f"b{n}", subject, body)
+        run_all()
+    assert must("select count(*) n, max(round) r from submissions") == {"n": 1, "r": 3} and len(sent) == 1
+    # Another broker cannot get into the file by naming it, and two references in one message decide nothing
+    mail_in("c", "New business", f"About {s['ref']}", sender="someone@othermail.com")
+    mail_in("d", "New business", f"Like {s['ref']} and TCF-9999")
+    run_all()
+    assert must("select round from submissions where id=%s", [s["id"]])["round"] == 3 and must("select count(*) n from submissions")["n"] == 3 and len(sent) == 3
+    mail_in("e", f"About {s['ref']}", sender="someone@othermail.com")
+    run_all()
+    assert must("select verdict from emails where provider_id='resend:e'")["verdict"] == "held" and len(sent) == 3  # held mail is never answered
+
+
+def test_no_receipt_for_uploads_and_auto_replies_do_not_reopen_a_file(world, monkeypatch):
+    sent = []
+    monkeypatch.setattr(inbox, "send", lambda *a, **kw: sent.append(a) or {"sent": True, "note": "Emailed."})
+    pdf = (inbox.SAMPLES / "01-clean-manufacturer/application.pdf").read_bytes()
+    inbox.store(provider_id="upload:x", source="upload", from_name="Jo", from_addr="jo@broker.com", subject="Added by hand", files=[("application.pdf", pdf)], actor=person("Maya"))
+    run_all()
+    assert not sent and must("select receipt from submissions")["receipt"] is None
+    mail_in("a", "New submission")
+    run_all()
+    ref = must("select ref from submissions order by id desc limit 1")["ref"]
+    assert inbox.is_auto_reply({"auto-submitted": "auto-replied"}, "rae@gmail.com", []) and inbox.is_auto_reply({}, "MAILER-DAEMON@gmail.com", [])
+    assert not inbox.is_auto_reply({"auto-submitted": "auto-generated"}, "rae@gmail.com", []) and not inbox.is_auto_reply({"auto-submitted": "auto-replied"}, "rae@gmail.com", [("a.pdf", pdf)])
+    mail_in("ooo", f"Out of office: [{ref}]", files=[], auto_reply=True)
+    run_all()
+    assert must("select round from submissions where ref=%s", [ref])["round"] == 1 and must("select verdict from emails where provider_id='resend:ooo'")["verdict"] == "rejected" and len(sent) == 1
+
+
+def test_a_receipt_that_fails_does_not_stop_the_submission(world, monkeypatch):
+    monkeypatch.setattr(inbox, "send", lambda *a, **kw: 1 / 0)
+    mail_in("a", "New submission")
+    run_all()
+    assert must("select stage from submissions")["stage"] == "done"
