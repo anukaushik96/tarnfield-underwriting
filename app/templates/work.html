@@ -11,7 +11,7 @@
 <div class="scroll"><table class="list work">
 <thead><tr><th>Business</th><th>Received</th><th>Broker</th><th class="num">Insured value</th><th>Agents recommend</th><th>Open points</th><th>Status</th><th>Needed by</th><th>Cover starts</th></tr></thead>
 <tbody>{% for s in rows %}
-<tr><td><a href="/s/{{ s.ref }}">{{ 'New submission' if s.insured == 'Reading…' else s.insured }}</a><small>{{ s.ref }}</small></td>
+<tr><td class="wrap"><a href="/s/{{ s.ref }}">{{ 'New submission' if s.insured == 'Reading…' else s.insured }}</a><small>{{ s.ref }}</small></td>
 <td class="day">{{ day(s.received_on) }}</td>
 <td class="wrap">{{ s.broker_name or s.broker_email }}</td>
 <td class="num">{{ s.tiv|money if s.tiv is not none else '–' }}</td>
