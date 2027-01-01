@@ -119,7 +119,8 @@ def _only_tax_id(sid: int) -> bool:
 def _sync_if_due() -> str:
     if not inbox.key():
         return ""
-    due = one("""insert into settings(key,value,updated_at) values ('inbox_sync','{}',now()) on conflict (key) do update set updated_at=now()
+    # The time lies ahead while one page collects the mail, so that a second page does not fetch the same emails. If that page dies, it runs out.
+    due = one("""insert into settings(key,value,updated_at) values ('inbox_sync','{}',now() + interval '60 seconds') on conflict (key) do update set updated_at=excluded.updated_at
         where settings.updated_at < now() - interval '15 seconds' returning key""")
     if due:
         try:
@@ -127,6 +128,8 @@ def _sync_if_due() -> str:
         except Exception as e:
             set_setting("inbox_checked", {"ok": False, "why": str(e)[:200] if isinstance(e, RuntimeError) else f"The inbox did not answer ({type(e).__name__}). It is tried again every 15 seconds."})
             return "The inbox could not be checked. It will be tried again."
+        finally:
+            q("update settings set updated_at=now() where key='inbox_sync'")
     return ""
 
 

@@ -158,7 +158,7 @@ Please challenge these. They are the decisions I would confirm with the client f
 
 **About the inbox and phishing**
 
-12. The inbox is real. It uses a free Resend address, not Tarnfield's own mail server.
+12. The inbox is real. It uses a free Resend address, not Tarnfield's own mail server. All waiting email is collected, oldest first, however much came in while nobody was signed in. Resend keeps email for 30 days, and its free plan counts at most 100 emails a day, sent and received together.
 13. New senders are allowed through if everything else is clean, because brokers change and assessors may write from Gmail. Being unknown is shown, but does not hold an email by itself.
 14. No filter catches everything. This one prefers to hold a good email over letting a bad one pass. It does not scan for viruses with an antivirus engine, which production would need.
 15. A held email with a critical warning can be released only by the super user, with a written reason.
@@ -186,7 +186,7 @@ Please challenge these. They are the decisions I would confirm with the client f
 28. PDF, Word (.docx), Excel (.xlsx), CSV, text and picture files up to 8 MB each are accepted. Older Word and Excel files (.doc, .xls), zip files and files with macros or a password are held for a person.
 29. Pictures inside a Word file are counted but not read. If a Word file is only a scan, the app asks for the original.
 30. Requests for cover starting within 90 days of each other count as the same request. Files whose cover starts within 14 days are marked in the work list. Both numbers are mine.
-31. The work list is ordered by the date the broker needs an answer, or by the cover start if they gave no date.
+31. The work list is ordered by the date the broker needs an answer, or by the cover start if they gave no date. Long lists show 25 rows at a time, or fewer for finished work, with the full count on top.
 
 **About business history and types of business**
 
