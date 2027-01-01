@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Annotated, Any
 from uuid import uuid4
 
+from psycopg.types.json import Jsonb
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -108,7 +109,9 @@ def page(request: Request, name: str, user: dict | None = None, **ctx) -> HTMLRe
     return templates.TemplateResponse(request, name, {"user": user, "flash": flash, "held_count": held, "path": request.url.path, **ctx})
 
 
-def flash(request: Request, text: str):
+def flash(request: Request, text: str, held: str = ""):
+    """held: a page under Held email to link to, such as /held/12. It is kept on a second line, which base.html shows as a link."""
+    text += f"\n{held}" if held else ""
     q("update sessions set flash=%s where token_hash=%s", [text, _hash(request.cookies.get(COOKIE, ""))])
 
 
@@ -305,7 +308,10 @@ def submission(request: Request, ref: str, user: Person):
     stops = [f for f in c["findings"] if f["severity"] == "stop" and not f["resolved_at"]]
     draft = next((r for r in reversed(c["requests"]) if r["status"] == "draft"), None)
     step = next_step(user, c, can, over, same, links, stops, draft)
-    return page(request, "case.html", user, **c, **extra, underwriters=uws, fit=fit, can=can, over=over, same=same, links=links, stops=stops, draft=draft, next=step)
+    # An underwriter cannot open held email, so the page says that something came in for the file in front of them.
+    waiting = q("""select e.id, (e.received_at at time zone 'America/New_York')::date received_on, (select string_agg(filename, ', ' order by id) from documents where email_id=e.id and not (mime like 'image/%%' and size <= 100000)) files
+        from emails e where verdict='held' and signals @> %s order by id""", [Jsonb([{"id": "repeat", "ref": ref}])]) if can["decide"] else []
+    return page(request, "case.html", user, **c, **extra, waiting=waiting, underwriters=uws, fit=fit, can=can, over=over, same=same, links=links, stops=stops, draft=draft, next=step)
 
 
 MEANS = {"quote": "The agents suggest Quote: it fits the guide.", "refer": "The agents suggest Refer: someone more senior may need to look at it.",
@@ -496,8 +502,8 @@ def open_doc(doc_id: int) -> dict:
 
 
 def may_download(d: dict, user: dict) -> bool:
-    """Files of a held email stay shut, except when it passed the security checks and only waits for a person to say where it belongs."""
-    return d["submission_id"] is not None or user["role"] in ("assistant", "super") and pipeline.is_unclear(must("select signals from emails where id=%s", [d["email_id"]]))
+    """Files of a held email stay shut, except when it passed the security checks and only waits for a person to say where it belongs, or is a second email for the same business."""
+    return d["submission_id"] is not None or user["role"] in ("assistant", "super") and pipeline.to_place(must("select signals from emails where id=%s", [d["email_id"]]))
 
 
 @app.get("/doc/{doc_id}")
@@ -572,8 +578,10 @@ def held(request: Request, user: Annotated[dict, role("assistant", "super")]):
 def held_one(request: Request, email_id: int, user: Annotated[dict, role("assistant", "super")]):
     m = must("select e.*, u.name reviewer from emails e left join users u on u.id=e.reviewed_by where e.id=%s", [email_id])
     unclear = next((x for x in m["signals"] if x["id"] == "unclear"), None)
+    repeat = next((x["ref"] for x in m["signals"] if x["id"] == "repeat"), None)
+    first = one("select s.*, u.name owner from submissions s left join users u on u.id=s.owner_id where s.ref=%s", [repeat]) if repeat else None
     return page(request, "held_one.html", user, m=m, text=m["body"].strip() or phishing.html_to_text(m["html"]), links=phishing.links_in(m["body"], m["html"]), files=q("select id,filename,mime,size from documents where email_id=%s order by id", [email_id]),
-                unclear=unclear, about=q("select s.ref, s.status, u.name owner from submissions s left join users u on u.id=s.owner_id where s.ref = any(%s) order by s.id", [unclear["refs"]]) if unclear else [], automatic=m["verdict"] == "rejected" and not m["reviewed_by"] and m["reviewed_reason"] == inbox.AUTOMATIC)
+                unclear=unclear, first=first, about=q("select s.ref, s.status, u.name owner from submissions s left join users u on u.id=s.owner_id where s.ref = any(%s) order by s.id", [unclear["refs"]]) if unclear else [], automatic=m["verdict"] == "rejected" and not m["reviewed_by"] and m["reviewed_reason"] == inbox.AUTOMATIC)
 
 
 @app.post("/held/{email_id}")
@@ -584,7 +592,8 @@ def held_act(request: Request, email_id: int, user: Person, do: Text, reason: Te
         return go("/held")
     opened = (actions.release if do == "release" else actions.reject)(user, email_id, reason)
     if do == "release" and not opened:
-        flash(request, "Marked as safe. It is still held, because someone has to say where it belongs.")
+        again = any(x["id"] == "repeat" for x in must("select signals from emails where id=%s", [email_id])["signals"])
+        flash(request, "Marked as safe. It is still held, because " + ("the same broker already sent this business." if again else "someone has to say where it belongs."))
         return go(f"/held/{email_id}")
     flash(request, "Released. The agents will read it next." if do == "release" else "Rejected. No agent will read it.")
     return go("/held")
@@ -602,8 +611,13 @@ def new_post(request: Request, user: Annotated[dict, role("assistant")], broker_
         raise NotAllowed("Add at least one file.")
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", broker_email.strip()):
         raise NotAllowed("Enter the broker's email address.")
-    inbox.store(provider_id=f"upload:{uuid4()}", source="upload", from_name=broker_name.strip(), from_addr=broker_email.strip(), subject=subject or "Added by hand", body=note, files=got, actor=user)
-    flash(request, "Added. It is checked first, then the agents read it.")
+    i = inbox.store(provider_id=f"upload:{uuid4()}", source="upload", from_name=broker_name.strip(), from_addr=broker_email.strip(), subject=subject or "Added by hand", body=note, files=got, actor=user)
+    m = pipeline.check_upload(i) if i else None
+    if m and m["verdict"] == "held":
+        first = next((x["ref"] for x in m["signals"] if x["id"] == "repeat"), None)
+        flash(request, f"This business is already here as {first}, so this is held as a repeat." if first else "Added, but it is held for a check first.", f"/held/{m['id']}")
+    else:
+        flash(request, "Added. The agents read it next.")
     return go("/work")
 
 
@@ -616,7 +630,7 @@ def insights(request: Request, user: Annotated[dict, role("authority", "super")]
     t = must("""select percentile_cont(0.5) within group (order by extract(epoch from prepared_at-created)) prep, percentile_cont(0.5) within group (order by extract(epoch from first_response_at-created)) resp, count(*) n
                 from (select s.prepared_at, s.first_response_at, (select min(at) from audit_events a where a.submission_id=s.id) created from submissions s) x""")
     return page(request, "insights.html", user, ds=ds, judged=[d for d in ds if d["agreed"] is not None], t=t,
-                mail=must("""select count(*) n, count(*) filter (where verdict in ('held','released','rejected') and checked_at is not null and not (score < 50 and signals @> '[{"id": "unclear"}]')) stopped, count(*) filter (where verdict='released') released from emails"""),
+                mail=must("""select count(*) n, count(*) filter (where verdict in ('held','released','rejected') and checked_at is not null and not (score < 50 and (signals @> '[{"id": "unclear"}]' or signals @> '[{"id": "repeat"}]'))) stopped, count(*) filter (where verdict='released') released from emails"""),
                 fixes=q("select v.field, count(*) n from extracted_values v where v.set_by is not null group by 1 order by 2 desc limit 8"),
                 checks=q("select check_result, count(*) n from extracted_values where set_by is null group by 1 order by 2 desc"),
                 runs=q("select agent, count(*) n, count(*) filter (where status='failed') failed, round(avg(extract(epoch from finished_at-started_at))) secs, sum(tokens_in) tin, sum(tokens_out) tout from agent_runs group by 1 order by min(id)"))
@@ -655,8 +669,17 @@ def admin(request: Request, user: Annotated[dict, role("super")]):
 
 @app.post("/admin/samples")
 def admin_samples(request: Request, user: Annotated[dict, role("super")], keys: Annotated[list[str], Form()] = []):
-    n = inbox.load_samples(keys, user)
-    flash(request, f"{n} sample{'' if n == 1 else 's'} added to the inbox. The agents work through them one or two at a time." if n else "!Choose at least one sample.")
+    added = inbox.load_samples(keys, user)
+    n, firsts = len(added), pipeline.repeats(added)
+    if not n:
+        flash(request, "!Choose at least one sample.")
+        return go("/admin")
+    text = f"{n} sample{'' if n == 1 else 's'} added to the inbox. "
+    if len(firsts) < n:
+        text += f"{len(firsts)} of them will be held, because the business is already here. The agents work through the rest one or two at a time." if firsts else "The agents work through them one or two at a time."
+    else:
+        text += f"This business is already here as {firsts[0]['ref']}, so it will be held as a repeat." if n == 1 else "These businesses are already here, so they will be held as repeats."
+    flash(request, text, "/held" if firsts else "")
     return go("/admin")
 
 
@@ -717,7 +740,7 @@ def admin_reset(request: Request, user: Annotated[dict, role("super")], sure: Te
 def quality(request: Request, user: Annotated[dict, role("super", "authority")]):
     rows = []
     for x in inbox.samples():
-        e = one("select * from emails where sample_key=%s order by id desc limit 1", [x["key"]])
+        e = one("""select * from emails where sample_key=%s and (submission_id is not null or not signals @> '[{"id": "repeat"}]') order by id desc limit 1""", [x["key"]])  # loaded twice: the first one counts
         r: dict[str, Any] = {"x": x, "tests": [], "ref": None, "state": "Not loaded"}
         if e:
             want = x["expect"]

@@ -1,6 +1,6 @@
 """Moves each email and submission through its stages. Every stage is saved, so a crash or a pause loses nothing.
 
-email:       pending -> clear (becomes a submission) | held (waits for a person: unsafe, or unclear which submission it belongs to)
+email:       pending -> clear (becomes a submission) | held (waits for a person: unsafe, unclear which submission it belongs to, or a second email for a business this broker already sent)
 submission:  read -> analyse -> review -> done       (or failed, which goes to a person with what there is)
              read -> hold -> analyse ...             (another broker sent the same business: a person chooses first)
 """
@@ -15,7 +15,7 @@ from . import agents, history, inbox, phishing, policy, replies
 from . import documents as docs
 from .db import audit, must, one, q, set_setting, setting, tx
 from .guide import classify, money, relevant
-from .rules import address_key, against_history, allowed_outcomes, check_rules, incurred, more_rules, name_key, relate, same_name, schedule_total, tax_key, tells_of_others, total_value
+from .rules import address_key, against_history, allowed_outcomes, check_rules, cover_start, incurred, mentions, more_rules, name_key, relate, same_name, SAME_REQUEST_DAYS, same_request, schedule_total, tax_key, tells_of_others, to_date, total_value
 
 LEASE = "4 minutes 50 seconds"  # just under the longest a request may run
 MAX_ATTEMPTS = 3
@@ -47,6 +47,14 @@ def tick() -> dict:
         stage = {"read": read, "analyse": analyse, "review": review}[sub["stage"]]
         return {"did": _guarded(lambda: stage(sub["id"]), "submissions", sub), "note": note}
     return {"did": None, "note": note}
+
+
+def check_upload(email_id: int) -> dict:
+    """Files a colleague adds need no agent to be checked, so it happens at once and the page can say what came of it. -> the email"""
+    row = one(f"update emails set lease_until=now()+interval '{LEASE}', attempts=attempts+1 where id=%s and source='upload' and verdict='pending' and (lease_until is null or lease_until < now()) returning id, attempts", [email_id])
+    if row:
+        _guarded(lambda: screen(email_id), "emails", row)
+    return must("select id, verdict, signals from emails where id=%s", [email_id])
 
 
 def _put_back_stranded():
@@ -82,7 +90,7 @@ def _apply_new_checks():
         return
     for s in q("select id,status from submissions where effective is null"):
         v = one("select value from extracted_values where submission_id=%s and field='effective_date' and current", [s["id"]])
-        q("update submissions set effective=%s where id=%s", [_date(v and v["value"]), s["id"]])
+        q("update submissions set effective=%s where id=%s", [to_date(v and v["value"]), s["id"]])
     for s in q("select id from submissions where status = any(%s) and stage='done' order by id", [list(OPEN)]):
         recheck(s["id"])
         draft = one("select * from broker_requests where submission_id=%s and status='draft' order by id desc limit 1", [s["id"]])
@@ -225,10 +233,54 @@ def _only_thanks(m: dict, thread: dict) -> bool:
     return replies.only_thanks(m, thread["status"] == "waiting_broker", earlier, thread["broker_name"])
 
 
+FINISHED = ("quoted", "declined", "closed")
 TAX_ID = re.compile(r"\b\d{2}-\d{7}\b")
 
 
-FINISHED = ("quoted", "declined", "closed")
+def _forms(files: list[tuple[str, list[dict]]], sent: date) -> list[dict]:
+    """What code can read on the application forms, before any agent does: the business, tax IDs and the cover date."""
+    out = []
+    for filename, pages in files:
+        if name := docs.applicant({"pages": pages}, filename):
+            text = "\n".join(p["text"] for p in pages)
+            out.append({"insured": name, "name": name_key(name), "tax": {tax_key(x) for x in TAX_ID.findall(text)}, "effective": cover_start(text, sent)})
+    return out
+
+
+ANOTHER = re.compile(r"\b(?:new|another|different|other) (?:client|insured)\b|\b(?:another|different|other|sister) (?:business|company|firm)\b|\bsimilar to\b", re.I)
+
+
+def _sent_before(c, m: dict, parsed: list) -> dict | None:
+    """The submission this broker already has with us for the same business and the same request, if code can tell before an agent reads anything.
+    The application form says it best. Without one that code can read, the business may be named in the files, the subject or the message.
+    A scan that nobody names opens its own submission, unless it is the very same file again, and the two are compared after the Reader."""
+    forms, sent = _forms([(f["filename"], p["pages"]) for f, p in parsed], m["received_at"].date()), {f["sha256"] for f in m["files"]}
+    files_say = "\n".join(f"{f['filename']}\n{p['pages'][0]['text'] if p['pages'] else ''}" for f, p in parsed)  # a file says whose it is on its first page
+    sender_says = "" if ANOTHER.search(said := f"{m['subject']}\n{replies.typed(m)}") else said  # "a new client, similar to ..." is not about the business it names
+    tax_ids = {tax_key(x) for x in TAX_ID.findall(files_say)}
+    named: list[tuple[int, int, dict]] = []
+    for s in sorted(q("select * from submissions order by id desc", [], c), key=lambda s: s["status"] in FINISHED):  # one that is still open comes first
+        if not phishing.same_sender(s["broker_email"], m["from_addr"]):
+            continue
+        files = q("select id, filename, kind, sha256 from documents where submission_id=%s order by id", [s["id"]], c)
+        tax = one("select value from extracted_values where submission_id=%s and field='tax_id' and current order by id desc limit 1", [s["id"]], c)
+        known = {"names": [s["insured"]], "tax": tax_key(tax["value"] if tax else ""), "effective": s["effective"]}
+        if s["insured"] in UNNAMED:  # not read yet, so its form is compared instead
+            theirs = _forms([(d["filename"], q("select text from document_pages where document_id=%s order by page", [d["id"]], c)) for d in files], s["received_at"].date())
+            known = {"names": [x["insured"] for x in theirs], "tax": "", "effective": next((x["effective"] for x in theirs if x["effective"]), None)}
+        if forms:
+            keys = {name_key(n) for n in known["names"]} - {""}
+            if all((known["tax"] in x["tax"] if known["tax"] and x["tax"] else x["name"] in keys) and same_request(x["effective"], known["effective"]) for x in forms):
+                return s
+        elif any(d["kind"] == "application" and d["sha256"] in sent for d in files):
+            return s
+        elif not known["effective"] or (m["received_at"].date() - known["effective"]).days <= SAME_REQUEST_DAYS:  # cover that began long ago: this is about the next year
+            if known["tax"] in tax_ids - {""}:
+                return s
+            named += [(text is files_say, len(n), s) for text in (files_say, sender_says) for n in known["names"] if mentions(text, n)]
+    return max(named, key=lambda x: x[:2])[2] if named else None  # what the files say counts most, then the longest name: "Larkfield Foods" is not "Larkfield"
+
+
 NEW_IN_TEXT = re.compile(r"\b(?:new|another|different|separate|additional) (?:client|insured|submission|account)\b|\bnew business (?:for you|submission|attached)\b|\bsister (?:company|business|firm)\b", re.I)
 NEW = re.compile(r"\bnew (?:submission|client|business|account|insured|risk|application)\b|\b(?:another|different|other) (?:client|business|insured)\b|\bsister\b|\bsimilar to\b", re.I)
 
@@ -251,18 +303,30 @@ def _unclear(m: dict, about: list[dict], parsed: list) -> dict | None:
     return {"level": "note", "id": "unclear", "refs": refs, "finished": len(refs) == 1 and about[0]["status"] in FINISHED, "title": title, "detail": detail}
 
 
-def is_unclear(m: dict) -> bool:
-    """Held only because nobody can tell which submission it belongs to. It passed the security checks, or a person released it."""
-    return any(x["id"] == "unclear" for x in m["signals"])
+def repeats(email_ids: list[int]) -> list[dict]:
+    """The submissions that these emails, still waiting for the Security agent, are a second copy of."""
+    found = []
+    for i in email_ids:
+        m = inbox.load(i)
+        if first := _sent_before(None, m, [(f, docs.parse(f["content"], f["mime"])) for f in m["files"]]):
+            found.append(first)
+    return found
+
+
+def to_place(m: dict) -> bool:
+    """Held only because a person has to say where it belongs, or because this broker already sent the business.
+    It passed the security checks, or a person released it."""
+    return any(x["id"] in ("unclear", "repeat") for x in m["signals"])
 
 
 def accept(email_id: int, actor: Any = "System", approve: Callable | None = None) -> int | None:
     """An email that passed (or that a person released) becomes a submission, or joins the one it answers.
-    If the reference in it does not settle where it belongs, it is held instead. Releasing it from there opens a new submission.
+    If the reference in it does not settle where it belongs, or this broker already sent the same business, it is held instead.
+    Releasing it from there opens a new submission.
     The approval is saved together with the submission, never before it, so an email cannot get lost in between."""
     m = inbox.load(email_id)
     parsed = [(f, docs.parse(f["content"], f["mime"])) for f in m["files"]]
-    about = [] if is_unclear(m) else inbox.named(m)
+    about = [] if to_place(m) else inbox.named(m)
     mine = [s for s in about if phishing.same_sender(s["broker_email"], m["from_addr"])]
     thread = mine[0] if mine else None
     only_thanks, joins, other, unclear = False, False, "", None
@@ -284,6 +348,13 @@ def accept(email_id: int, actor: Any = "System", approve: Callable | None = None
             q("update emails set verdict='held', signals=%s, reviewed_by=null, reviewed_reason=null, reviewed_at=null, checked_at=now() where id=%s", [Jsonb(m["signals"] + [unclear]), email_id], c)
             audit("System", "Email held: a person decides where it belongs", email=email_id, detail={"reasons": [unclear["title"]]}, c=c)
             return None
+        if not only_thanks and not joins and not to_place(m):
+            q("select pg_advisory_xact_lock(771002)", [], c)  # two emails at the same moment: the second one must see the first
+            if first := _sent_before(c, m, parsed):
+                signal = {"level": "note", "id": "repeat", "ref": first["ref"], "title": f"Same business as {first['ref']}", "detail": "The same broker already sent this business, so no second submission was opened."}
+                q("update emails set verdict='held', signals=%s, reviewed_by=null, reviewed_reason=null, reviewed_at=null, checked_at=now() where id=%s", [Jsonb(m["signals"] + [signal]), email_id], c)
+                audit("System", "Another email held: same broker, same business", submission=first["id"], email=email_id, detail={"from": m["from_addr"], "subject": m["subject"], "files": [f["filename"] for f in m["files"]]}, c=c)
+                return None
         if thread and only_thanks:  # kept with the file, whatever its status, but there is nothing for the agents to read
             sid = thread["id"]
         elif thread and joins:
@@ -502,19 +573,12 @@ def read(sid: int):
             if k.document in ids:
                 q("update documents set kind=%s where id=%s", [k.kind, ids[k.document]], c)
         got = {r["field"]: r["value"] for r in q("select field,value from extracted_values where submission_id=%s and current", [sid], c)}
-        q("update submissions set insured=%s, state=%s, need_by=%s, effective=%s, stage='analyse' where id=%s", [got.get("insured_name") or UNNAMED[1], got.get("state"), _date(got.get("need_by")), _date(got.get("effective_date")), sid], c)
+        q("update submissions set insured=%s, state=%s, need_by=%s, effective=%s, stage='analyse' where id=%s", [got.get("insured_name") or UNNAMED[1], got.get("state"), to_date(got.get("need_by")), to_date(got.get("effective_date")), sid], c)
         checks = q("select check_result, count(*) n from extracted_values where submission_id=%s and current group by 1", [sid], c)
         audit("Reader agent", "Documents read", submission=sid, detail={r["check_result"]: r["n"] for r in checks} | {"locations": len(d.locations), "claims": len(d.claims)}, c=c)
     history.link(sid)
     recheck(sid)
     recheck_linked(sid)
-
-
-def _date(s) -> date | None:
-    try:
-        return date.fromisoformat(str(s))
-    except ValueError:
-        return None
 
 
 def _analyse(sid: int, earlier: tuple[dict, str] | None = None) -> agents.Analysis:

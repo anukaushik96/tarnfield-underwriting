@@ -256,16 +256,16 @@ def samples() -> list[dict]:
     return json.loads((SAMPLES / "index.json").read_text())
 
 
-def load_samples(keys: list[str], actor) -> int:
-    n = 0
+def load_samples(keys: list[str], actor) -> list[int]:
+    added = []
     for s in samples():
         if s["key"] not in keys:
             continue
         files = [(f, (SAMPLES / s["key"] / f).read_bytes()) for f in s["files"]]
         count = must("select count(*) n from emails where sample_key=%s", [s["key"]])["n"]
-        n += store(provider_id=f"sample:{s['key']}:{count + 1}", source="sample", sample_key=s["key"], from_name=s["from_name"], from_addr=s["from_addr"], reply_to=s["reply_to"], subject=s["subject"],
-                   body=s["body"], html=s["html"], auth=s["auth"], files=files, to_addr=address(), actor=actor) is not None
-    return n
+        added.append(store(provider_id=f"sample:{s['key']}:{count + 1}", source="sample", sample_key=s["key"], from_name=s["from_name"], from_addr=s["from_addr"], reply_to=s["reply_to"], subject=s["subject"],
+                   body=s["body"], html=s["html"], auth=s["auth"], files=files, to_addr=address(), actor=actor))
+    return [i for i in added if i]
 
 
 def send(to: str, subject: str, body: str, reply_to_message: str = "", automatic=False, once=False) -> dict:

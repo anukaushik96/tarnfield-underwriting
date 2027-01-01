@@ -39,7 +39,7 @@ def _case(ref: str, *statuses: str) -> dict:
 # --- held email -------------------------------------------------------------------------------------------------------
 
 def release(user: dict, email_id: int, reason: str) -> int | None:
-    """-> the submission it opened or joined, or nothing if it stays held because it is unclear where it belongs."""
+    """-> the submission it opened or joined, or nothing if it stays held: it is unclear where it belongs, or the same broker already sent this business."""
     need(user, "assistant", "super")
     m = must("select * from emails where id=%s", [email_id])
     if m["critical"] and user["role"] != "super":
@@ -90,7 +90,7 @@ def correct(user: dict, ref: str, field: str, value: str, note: str):
     start = to_date(value) if field == "effective_date" else None
     if field == "effective_date":
         if not start:
-            raise NotAllowed("Enter the date as year-month-day, for example 2027-02-01.")
+            raise NotAllowed("Enter a date, for example February 1, 2027.")
         value = start.isoformat()
     if field == "tax_id" and not tax_key(value):
         raise NotAllowed("A federal tax ID has nine digits.")

@@ -605,10 +605,11 @@ def test_the_broker_gets_the_reference_once_and_can_use_it_in_a_new_email(world,
     mail_in("c", "New business", f"About {s['ref']}", sender="someone@othermail.com")
     mail_in("d", "New business", f"Like {s['ref']} and TCF-9999")
     run_all()
-    assert must("select round from submissions where id=%s", [s["id"]])["round"] == 3 and must("select count(*) n from submissions")["n"] == 3 and len(sent) == 3
+    assert must("select round from submissions where id=%s", [s["id"]])["round"] == 3 and must("select count(*) n from submissions")["n"] == 2 and len(sent) == 2
+    assert must("select verdict from emails where provider_id='resend:d'")["verdict"] == "held"  # the same broker sent this business before, so it gets no second submission
     mail_in("e", f"About {s['ref']}", sender="someone@othermail.com")
     run_all()
-    assert must("select verdict from emails where provider_id='resend:e'")["verdict"] == "held" and len(sent) == 3  # held mail is never answered
+    assert must("select verdict from emails where provider_id='resend:e'")["verdict"] == "held" and len(sent) == 2  # held mail is never answered
 
 
 def test_no_receipt_for_uploads_and_auto_replies_do_not_reopen_a_file(world, monkeypatch):
@@ -655,6 +656,6 @@ def test_mentioning_an_earlier_file_does_not_mix_two_businesses(world, monkeypat
         mail_in(provider, "More for you", f"For {ref}", files=[(name, file)])  # the same business, a corrected form included
         run_all()
     assert must("select round from submissions where ref=%s", [ref])["round"] == 3
-    inbox.store(provider_id="upload:n", source="upload", from_name="Rae", from_addr="rae@gmail.com", subject="By hand", body=f"See also {ref}", files=[("loss_runs.pdf", runs)], actor=person("Maya"))
+    inbox.store(provider_id="upload:n", source="upload", from_name="Rae", from_addr="rae@gmail.com", subject="By hand", body=f"See also {ref}", files=[("loss_runs.pdf", (inbox.SAMPLES / "05-above-authority/loss_runs.pdf").read_bytes())], actor=person("Maya"))
     run_all()
     assert must("select count(*) n from submissions")["n"] == 3
