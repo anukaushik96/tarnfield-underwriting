@@ -535,6 +535,7 @@ def test_a_held_duplicate_is_analysed_once_an_underwriter_has_the_other(world):
     now = sub("07-duplicate")
     assert (now["stage"], now["status"]) == ("done", "assistant") and open_points(second["id"])
     assert "Next: pass it to the underwriter" in signed_in("Maya").get(f"/s/{second['ref']}").text  # not hers to choose any more
+    assert "Decide something else" in signed_in("Tom").get(f"/s/{first['ref']}").text
     assert "Keep the chosen broker" in signed_in("Tom").get(f"/s/{first['ref']}").text
 
 

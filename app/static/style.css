@@ -66,3 +66,4 @@ details summary{cursor:pointer;font-weight:600;font-size:15px}.plain{padding-lef
 .left section{scroll-margin-top:190px}.left .next{scroll-margin-top:0}@media(max-width:640px){.next{padding:10px 12px}.next:not(.open) small{display:none}.acts{gap:6px}.acts button,.acts .button{font-size:14px;padding:6px 10px}}@media print{.next{display:none}}
 
 .brokers{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}.brokers small{display:block}.choosing .hint{margin:10px 0 0;font-size:14px}.choosing .acts{border-top:1px solid var(--line);padding-top:12px;margin-top:14px}
+#do-decide:not(:has(input:checked)) .then{display:none}#do-decide .then label{display:block;margin-bottom:12px}

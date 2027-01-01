@@ -25,7 +25,7 @@
 </header>
 
 {% if next %}
-<section class="next{% if next.main == 'choose' %} choosing{% endif %}" id="next" aria-label="Next action">
+<section class="next{% if next.main in ('choose', 'decide') %} choosing{% endif %}" id="next" aria-label="Next action">
   <p><b>{{ next.text }}</b><small>{{ next.why }}</small></p>
   {% if next.main == 'choose' %}{% set me = same|selectattr('relation', 'equalto', 'this')|first %}{% for r in next.pair %}
   <form method="post" action="/s/{{ s.ref }}/choose"><input type="hidden" name="other" value="{{ r.ref }}">
@@ -37,21 +37,23 @@
     <button class="primary">Keep the chosen broker, close the other file</button>
     <p class="hint">The closed file stays on record and can be opened again. Neither broker is told about the other.</p>
   </form>{% endfor %}{% endif %}
-  {% if can.choose %}<div class="acts">
-  {% for k, label in next.actions %}<button type="button" data-open="{{ k }}" aria-expanded="false" aria-controls="do-{{ k }}"{% if next.main == k %} class="primary"{% elif next.main == 'choose' %} class="quiet"{% endif %}>{{ label }}</button>{% endfor %}
+  {% if can.choose and not (next.main == 'decide' and not stops) %}<div class="acts">
+  {% for k, label in next.actions if not (k == 'decide' and next.main == 'decide') %}<button type="button" data-open="{{ k }}" aria-expanded="false" aria-controls="do-{{ k }}"{% if next.main == k %} class="primary"{% elif next.main == 'choose' %} class="quiet"{% endif %}>{{ label }}</button>{% endfor %}
   {% if stops and next.main != 'choose' %}<a class="button" href="#findings">See open points</a>{% endif %}
   </div>{% endif %}
 
   {% if can.decide %}
-  <form method="post" action="/s/{{ s.ref }}/decide" id="do-decide" hidden>
+  <form method="post" action="/s/{{ s.ref }}/decide" id="do-decide"{% if next.main != 'decide' %} hidden{% endif %}>
     {% if over %}<p class="notice">Insured value is {{ s.tiv|money if s.tiv is not none else 'unknown' }}. Your limit is {{ user.tiv_limit|money }}. You can refer this or return it.</p>{% endif %}
-    <fieldset class="choices"><legend class="sr">Decision</legend>
+    <fieldset class="choices brokers"><legend class="sr">Decision</legend>
     {% for k, t, h in [('quote', 'Approve to quote', 'Pricing happens in your own tools'), ('decline', 'Decline', 'Outside what we write'), ('refer', 'Refer', 'To higher authority'), ('return', 'Return', 'To the assistant, with a question')] %}
     {% if not (k == 'refer' and user.role == 'authority') %}<label><input type="radio" name="outcome" value="{{ k }}" required{% if over and k in ('quote', 'decline') %} disabled{% endif %}><span><b>{{ t }}</b><small>{{ h }}</small></span></label>{% endif %}
     {% endfor %}</fieldset>
+    <div class="then">
     <label>Why? This becomes part of the permanent record.<textarea name="reason" rows="3" required minlength="15"></textarea></label>
     {% if stops %}<p class="hint">To approve a quote, first settle: {{ stops|map(attribute='title')|join('; ') }}.</p>{% endif %}
     <button class="primary">Record decision</button>
+    </div>
   </form>
   {% endif %}
 
