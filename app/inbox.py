@@ -22,10 +22,16 @@ SAMPLES = pathlib.Path(__file__).resolve().parent.parent / "samples"
 
 GIVE_UP = timedelta(minutes=30)  # how long one email may fail before a person gets what there is of it
 SYNC_SECONDS = 45  # leaves room in one request for the piece of work that follows
+LIST_SECONDS = 20  # of those, for finding out what is waiting
+PER_PAGE = 100  # the most the email service lists at once
 
 
 class KeyRefused(RuntimeError):
     """No email can be read until this is fixed, so there is no point in trying the next one."""
+
+
+class Busy(RuntimeError):
+    """We asked too often. That says nothing about one email, so none of them counts as failed."""
 
 
 def is_preview() -> bool:
@@ -41,7 +47,14 @@ def address() -> str:
 
 
 def _get(c: httpx.Client, path: str, **kw) -> Any:
-    r = c.get(API + path, headers={"Authorization": f"Bearer {key()}"}, **kw)
+    for wait in (1, 2, 4, None):  # seconds, unless the service says how long
+        r = c.get(API + path, headers={"Authorization": f"Bearer {key()}"}, **kw)
+        if r.status_code != 429 or wait is None:
+            break
+        asked = r.headers.get("retry-after", "")
+        time.sleep(min(int(asked), 5) if asked.isdecimal() else wait)
+    if r.status_code == 429:
+        raise Busy("Resend is busy. The rest of the mail is collected in a moment.")
     if r.status_code in (401, 403):
         raise KeyRefused("Resend refused the key. Reading mail needs a key with Full access, not Sending access.")
     if r.is_error:
@@ -53,18 +66,45 @@ def _get(c: httpx.Client, path: str, **kw) -> Any:
     return r.json()
 
 
+def _waiting(c: httpx.Client, stop: float) -> tuple[dict[str, dict], bool]:
+    """What the email service has for us, oldest first, back to the last email that needs nothing more ("inbox_upto").
+    It lists the newest first, a page at a time. -> (emails by id, whether we got all the way back)"""
+    upto, found, after, whole = setting("inbox_upto"), {}, None, False
+    while not whole:
+        try:
+            got = _get(c, "/emails/receiving", params={"limit": PER_PAGE} | ({"after": after} if after else {}))
+        except KeyRefused:
+            raise
+        except Exception:
+            if not found:
+                raise
+            break  # start with the ones we know of
+        page = [m for m in got.get("data") or [] if m["id"] not in found]
+        for m in page:
+            if m["id"] == upto:
+                whole = True
+                break
+            found[m["id"]] = m
+        whole = whole or not got.get("has_more")
+        if not page or time.monotonic() > stop:
+            break
+        after = page[-1]["id"]
+    return dict(reversed(found.items())), whole
+
+
 def sync() -> int:
     """Fetch new mail. Safe to call at any time: each message is stored once.
+    All of it, however much came in while nobody was signed in. What does not fit in the time of one request is fetched by the next one, oldest first.
     An email that cannot be read never holds up the others. It is tried again, and after a while a person gets what there is."""
     if not key():
         return 0
-    new, now, stop = 0, datetime.now(timezone.utc), time.monotonic() + SYNC_SECONDS
+    new, now, start = 0, datetime.now(timezone.utc), time.monotonic()
+    busy, stop = "", start + SYNC_SECONDS
     failing: dict[str, str] = setting("inbox_failing") or {}  # email id -> when it first failed
     before = dict(failing)
     with httpx.Client(timeout=25) as c:
-        listed = _get(c, "/emails/receiving", params={"limit": 25}).get("data") or []
-        found = {m["id"]: m for m in reversed(listed)}
-        ids = [i for i in found if i not in failing] + list(failing)  # the ones that failed go last, also when they are no longer among the newest
+        found, whole = _waiting(c, start + LIST_SECONDS)
+        ids = [i for i in found if i not in failing] + list(failing)  # the ones that failed go last, also when they are no longer listed
         have = {r["provider_id"] for r in q("select provider_id from emails where provider_id = any(%s)", [[f"resend:{i}" for i in ids]])}
         for i in ids:
             if f"resend:{i}" in have:
@@ -76,15 +116,26 @@ def sync() -> int:
             try:
                 new += fetch(i, c, found.get(i, {}) if give_up else None)
                 failing.pop(i, None)
+                have.add(f"resend:{i}")
             except KeyRefused:
                 raise
+            except Busy as e:
+                busy = str(e)
+                break
             except Exception as e:
                 if i not in failing:
                     audit("System", "Email could not be read yet", detail={"why": f"{type(e).__name__}: {e}"[:200], "email": i})
                 failing.setdefault(i, now.isoformat())
     if failing != before:
         set_setting("inbox_failing", failing)
-    set_setting("inbox_checked", {"ok": False, "new": new, "why": f"{len(failing)} email{' ' if len(failing) == 1 else 's '}could not be read yet. Trying again. Other mail is not affected."} if failing else {"ok": True, "new": new})
+    if whole:  # only then is there nothing older that we have not seen
+        done = next((n for n, i in enumerate(found) if f"resend:{i}" not in have), len(found))
+        if done:
+            set_setting("inbox_upto", list(found)[done - 1])
+    left = sum(f"resend:{i}" not in have and i not in failing for i in found)
+    why = f"{len(failing)} email{' ' if len(failing) == 1 else 's '}could not be read yet. Trying again. Other mail is not affected." if failing else busy
+    more = f"Collecting mail. {left}{'' if whole else ' or more'} still to come." if left or not whole else ""
+    set_setting("inbox_checked", {"ok": not why, "new": new} | ({"why": " ".join(x for x in (why, more) if x)} if why or more else {}))
     return new
 
 
@@ -96,7 +147,7 @@ def fetch(email_id: str, c: httpx.Client | None = None, last_try: dict | None = 
     unread = False
     try:
         m = _get(c, f"/emails/receiving/{email_id}")
-    except KeyRefused:
+    except (KeyRefused, Busy):
         raise
     except Exception:
         if last_try is None:
@@ -113,7 +164,7 @@ def fetch(email_id: str, c: httpx.Client | None = None, last_try: dict | None = 
             r = c.get(link["download_url"])  # a signed link: our key is not sent with it
             r.raise_for_status()
             files.append((name, r.content))
-        except KeyRefused:
+        except (KeyRefused, Busy):
             raise
         except Exception:
             if last_try is None:

@@ -12,6 +12,7 @@ from base64 import b64decode, b64encode
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import urlencode
 from uuid import uuid4
 
 from psycopg.types.json import Jsonb
@@ -232,27 +233,47 @@ QUEUE = """select s.*, (s.received_at at time zone 'America/New_York')::date rec
   left join lateral (select outcome,summary from recommendations where submission_id=s.id order by id desc limit 1) r on true"""
 
 
-def queue(where: str, params: list = [], order: str = "least(s.need_by, s.effective) nulls last, s.received_at") -> list[dict]:
-    return q(f"{QUEUE} where {where} order by {order} limit 100", params)
+def part(request: Request, key: str, total: int, fetch, size: int = 25) -> dict:
+    """One page of a list that can grow long. key: its name in the address (?key=2), so every list on a screen turns on its own and a search stays as it is.
+    fetch(limit, offset) -> rows. They need an order without ties, or a row could be on two pages or on none."""
+    pages = max(1, -(-total // size))
+    asked = request.query_params.get(key, "")
+    n = min(max(int(asked) if re.fullmatch(r"[0-9]{1,9}", asked) else 1, 1), pages)  # the last page may be gone since someone opened it
+
+    def to(x: int) -> str:
+        rest = [(k, v) for k, v in request.query_params.multi_items() if k != key]
+        return f"?{urlencode([*rest, (key, x)])}#{key}"
+    return {"key": key, "rows": fetch(size, (n - 1) * size), "total": total, "first": (n - 1) * size + 1, "last": min(n * size, total), "many": pages > 1,
+            "back": to(n - 1) if n > 1 else None, "on": to(n + 1) if n < pages else None}
+
+
+def part_of(request: Request, key: str, rows: list, size: int = 25) -> dict:
+    return part(request, key, len(rows), lambda limit, offset: rows[offset:offset + limit], size)
+
+
+def queue(request: Request, key: str, where: str, params: list = [], order: str = "least(s.need_by, s.effective) nulls last, s.received_at, s.id", size: int = 25) -> dict:
+    total = must(f"select count(*) n from submissions s where {where}", params)["n"]
+    return part(request, key, total, lambda limit, offset: q(f"{QUEUE} where {where} order by {order} limit %s offset %s", [*params, limit, offset]), size)
 
 
 @app.get("/work")
 def work(request: Request, user: Person):
-    recent = "s.id desc"
+    def group(key: str, where: str, params: list = [], **kw) -> dict:
+        return queue(request, key, where, params, **kw)
     if user["role"] == "assistant":
-        groups = [("Ready for you", "Most urgent first.", queue("s.status='assistant'")),
-                  ("Agents are reading", "", queue("s.status='preparing'")),
-                  ("Waiting for the broker", "Replies are added automatically.", queue("s.status='waiting_broker'")),
-                  ("Passed on or closed", "", queue("s.status in ('underwriter','referred','quoted','declined','closed')", order=recent)[:10])]
+        groups = [("Ready for you", "Most urgent first.", group("ready", "s.status='assistant'")),
+                  ("Agents are reading", "", group("reading", "s.status='preparing'")),
+                  ("Waiting for the broker", "Replies are added automatically.", group("waiting", "s.status='waiting_broker'")),
+                  ("Passed on or closed", "", group("done", "s.status in ('underwriter','referred','quoted','declined','closed')", order="s.id desc", size=10))]
     elif user["role"] == "underwriter":
-        groups = [("For your decision", f"You can quote up to {money(user['tiv_limit'])}. Refer anything above that.", queue("s.status='underwriter' and s.owner_id=%s", [user["id"]])),
-                  ("You decided", "", queue("s.status<>'underwriter' and exists (select 1 from decisions d where d.submission_id=s.id and d.user_id=%s)", [user["id"]], recent)[:15])]
+        groups = [("For your decision", f"You can quote up to {money(user['tiv_limit'])}. Refer anything above that.", group("ready", "s.status='underwriter' and s.owner_id=%s", [user["id"]])),
+                  ("You decided", "", group("done", "s.status<>'underwriter' and exists (select 1 from decisions d where d.submission_id=s.id and d.user_id=%s)", [user["id"]], order="s.id desc", size=15))]
     elif user["role"] == "authority":
-        groups = [("Referred to you", "Above an underwriter's limit, or needs your judgement.", queue("s.status='referred'")),
-                  ("With underwriters", "", queue("s.status='underwriter'")),
-                  ("Decided", "", queue("s.status in ('quoted','declined')", order=recent)[:15])]
+        groups = [("Referred to you", "Above an underwriter's limit, or needs your judgement.", group("ready", "s.status='referred'")),
+                  ("With underwriters", "", group("waiting", "s.status='underwriter'")),
+                  ("Decided", "", group("done", "s.status in ('quoted','declined')", order="s.id desc", size=15))]
     else:
-        groups = [("Every submission", "You can view everything, but not decide.", queue("true", order=recent))]
+        groups = [("Every submission", "You can view everything, but not decide.", group("all", "true", order="s.id desc"))]
     return page(request, "work.html", user, groups=groups, address=inbox.address())
 
 
@@ -472,7 +493,7 @@ def do_policy(ref: str, user: Person):
 
 @app.get("/businesses")
 def businesses(request: Request, user: Person, find: str = ""):
-    return page(request, "businesses.html", user, rows=history.every(find), find=find, tax=history.show_tax)
+    return page(request, "businesses.html", user, rows=part_of(request, "page", history.every(find)), find=find, tax=history.show_tax)
 
 
 @app.get("/business/{bid}")
@@ -569,9 +590,12 @@ def file(doc_id: int, user: Person):
 
 @app.get("/held")
 def held(request: Request, user: Annotated[dict, role("assistant", "super")]):
-    return page(request, "held.html", user, mails=q("select * from emails where verdict='held' order by id desc"), waiting=q("select id,from_name,from_addr,subject,received_at from emails where verdict='pending' order by id"),
-                done=q("select e.*, u.name reviewer from emails e join users u on u.id=e.reviewed_by where verdict in ('released','rejected') order by reviewed_at desc limit 15"),
-                automatic=q("select * from emails where verdict='rejected' and reviewed_by is null and reviewed_reason=%s order by id desc limit 100", [inbox.AUTOMATIC]))
+    def mails(key: str, where: str, params: list = [], order: str = "e.id desc", size: int = 25) -> dict:
+        total = must(f"select count(*) n from emails e left join users u on u.id=e.reviewed_by where {where}", params)["n"]
+        return part(request, key, total, lambda limit, offset: q(f"select e.*, u.name reviewer from emails e left join users u on u.id=e.reviewed_by where {where} order by {order} limit %s offset %s", [*params, limit, offset]), size)
+    return page(request, "held.html", user, mails=mails("held", "e.verdict='held'"), waiting=must("select count(*) n from emails where verdict='pending'")["n"],
+                done=mails("done", "e.verdict in ('released','rejected') and e.reviewed_by is not null", order="e.reviewed_at desc, e.id desc", size=15),
+                automatic=mails("automatic", "e.verdict='rejected' and e.reviewed_by is null and e.reviewed_reason=%s", [inbox.AUTOMATIC]))
 
 
 @app.get("/held/{email_id}")
@@ -625,13 +649,14 @@ def new_post(request: Request, user: Annotated[dict, role("assistant")], broker_
 
 @app.get("/insights")
 def insights(request: Request, user: Annotated[dict, role("authority", "super")]):
-    ds = q("""select d.*, u.name, s.ref, s.insured, r.outcome recommended from decisions d join users u on u.id=d.user_id join submissions s on s.id=d.submission_id
-              left join recommendations r on r.id=d.recommendation_id order by d.id desc""")
+    judged = must("select count(*) n, count(*) filter (where agreed) agreed, count(*) filter (where not agreed) not_agreed from decisions where agreed is not null")
+    diff = part(request, "page", judged["not_agreed"], lambda limit, offset: q("""select d.*, u.name, s.ref, s.insured, r.outcome recommended from decisions d join users u on u.id=d.user_id join submissions s on s.id=d.submission_id
+              left join recommendations r on r.id=d.recommendation_id where not d.agreed order by d.id desc limit %s offset %s""", [limit, offset]))
     t = must("""select percentile_cont(0.5) within group (order by extract(epoch from prepared_at-created)) prep, percentile_cont(0.5) within group (order by extract(epoch from first_response_at-created)) resp, count(*) n
                 from (select s.prepared_at, s.first_response_at, (select min(at) from audit_events a where a.submission_id=s.id) created from submissions s) x""")
-    return page(request, "insights.html", user, ds=ds, judged=[d for d in ds if d["agreed"] is not None], t=t,
+    return page(request, "insights.html", user, judged=judged, diff=diff, t=t,
                 mail=must("""select count(*) n, count(*) filter (where verdict in ('held','released','rejected') and checked_at is not null and not (score < 50 and (signals @> '[{"id": "unclear"}]' or signals @> '[{"id": "repeat"}]'))) stopped, count(*) filter (where verdict='released') released from emails"""),
-                fixes=q("select v.field, count(*) n from extracted_values v where v.set_by is not null group by 1 order by 2 desc limit 8"),
+                fixes=q("select v.field, count(*) n from extracted_values v where v.set_by is not null group by 1 order by 2 desc, 1"),
                 checks=q("select check_result, count(*) n from extracted_values where set_by is null group by 1 order by 2 desc"),
                 runs=q("select agent, count(*) n, count(*) filter (where status='failed') failed, round(avg(extract(epoch from finished_at-started_at))) secs, sum(tokens_in) tin, sum(tokens_out) tout from agent_runs group by 1 order by min(id)"))
 
@@ -645,7 +670,8 @@ def records(request: Request, user: Annotated[dict, role("authority", "super")],
     if status in STATUS:
         where.append("s.status=%s")
         params.append(status)
-    return page(request, "records.html", user, rows=queue(" and ".join(where), params, "s.id desc"), find=find, status=status, events=q("select a.*, s.ref from audit_events a left join submissions s on s.id=a.submission_id order by a.id desc limit 60"))
+    return page(request, "records.html", user, rows=queue(request, "page", " and ".join(where), params, "s.id desc"), find=find, status=status,
+                events=part(request, "events", must("select count(*) n from audit_events")["n"], lambda limit, offset: q("select a.*, s.ref from audit_events a left join submissions s on s.id=a.submission_id order by a.id desc limit %s offset %s", [limit, offset]), 50))
 
 
 @app.get("/records.csv")
@@ -772,7 +798,7 @@ def quality(request: Request, user: Annotated[dict, role("super", "authority")])
 
 @app.get("/policy-system")
 def policy_page(request: Request, user: Person):
-    return templates.TemplateResponse(request, "policy_system.html", {"policies": q("select * from policy_system_full.policies order by effective desc"), "rows": q("select * from policy_system_full.submissions order by updated_at desc limit 50")})
+    return templates.TemplateResponse(request, "policy_system.html", {"policies": q("select * from policy_system_full.policies order by effective desc"), "rows": part(request, "page", must("select count(*) n from policy_system_full.submissions")["n"], lambda limit, offset: q("select * from policy_system_full.submissions order by updated_at desc, record_no desc limit %s offset %s", [limit, offset]))})
 
 
 # --- background work ---------------------------------------------------------------------------------------------------

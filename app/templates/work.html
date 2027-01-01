@@ -1,12 +1,13 @@
 {% extends "base.html" %}
+{% from "pages.html" import turn %}
 {% block title %}Work{% endblock %}
 {% block width %}wide{% endblock %}
 {% macro day(d) %}{{ d.strftime('%-d %b %Y') if d else '–' }}{% endmacro %}
 {% block main %}
 <h1>{{ 'All work' if user.role == 'super' else 'Your work' }}{% if user.role == 'assistant' %} <a class="button beside" href="/new">Add a submission</a>{% endif %}</h1>
-{% for title, hint, rows in groups %}{% if rows or loop.first %}
-<section class="queue">
-<h2>{{ title }} <span class="n">{{ rows|length }}</span></h2>{% if hint %}<p class="hint">{{ hint }}</p>{% endif %}
+{% for title, hint, x in groups %}{% set rows = x.rows %}{% if rows or loop.first %}
+<section class="queue" id="{{ x.key }}">
+<h2>{{ title }} <span class="n">{{ x.total }}</span></h2>{% if hint %}<p class="hint">{{ hint }}</p>{% endif %}
 {% if rows %}
 <div class="scroll"><table class="list work">
 <thead><tr><th>Business</th><th>Received</th><th>Broker</th><th class="num">Insured value</th><th>Agents recommend</th><th>Open points</th><th>Status</th><th>Needed by</th><th>Cover starts</th></tr></thead>
@@ -21,6 +22,7 @@
 <td class="day">{{ day(s.need_by) }}</td>
 <td class="day">{{ day(s.effective) }}{% if s.effective %}<small{% if s.starts_in <= 14 and s.status not in ('quoted', 'declined', 'closed') %} class="stop"{% endif %}>{{ 'today' if s.starts_in == 0 else ('in ' if s.starts_in > 0) ~ s.starts_in|abs ~ ' day' ~ ('' if s.starts_in|abs == 1 else 's') ~ (' ago' if s.starts_in < 0) }}</small>{% endif %}</td></tr>
 {% endfor %}</tbody></table></div>
+{{ turn(x, title) }}
 {% else %}<p class="empty">Nothing here.{% if loop.first and user.role == 'assistant' and address %} Send an email with documents to <b>{{ address }}</b>, or <a href="/new">add files by hand</a>.{% elif loop.first and user.role == 'super' %} <a href="/admin">Load the samples</a> to begin.{% endif %}</p>{% endif %}
 </section>
 {% endif %}{% endfor %}
