@@ -88,3 +88,13 @@ def test_brokers_never_learn_about_each_other():
 
 def test_shared_links_are_a_gap():
     assert "shared by link" in titles(run(shared=["Google Drive"]))
+
+
+def test_a_business_is_recognised_by_whole_words():
+    from app.rules import mentions
+    for text in ("Loss runs for LARKFIELD Precision Components, Inc.", "larkfield_precision_components_runs.pdf", "Insured Larkfield Precision\nComponents"):
+        assert mentions(text, "Larkfield Precision Components Inc"), text
+    for text, name in (("Joe\u2019s Diner claims", "Joe's Diner LLC"), ("Bramble and Stone", "Bramble & Stone LLC"), ("Crown LLC runs", "Crown LLC"), ("Delmont Cold Storage", "The Delmont Cold Storage LLC")):
+        assert mentions(text, name), text
+    for text, name in (("Larkfield Foods", "Larkfield Precision Components Inc"), ("The crown of the roof", "Crown LLC"), ("Bluestone Partners", "Stone Partners"), ("Anything", ""), ("Inc", "Inc")):
+        assert not mentions(text, name), text

@@ -31,7 +31,7 @@ Brokers email insurance submissions for US commercial property and liability. Th
 - A quote cannot be approved while a serious point is open.
 - The person who refers a file cannot also decide it.
 - If two brokers send the same business, both files are paused until a person chooses. A file that has not been analysed yet waits for that choice first.
-- If one broker sends the same business again, the second email is held and gets no submission ID. An assistant downloads anything new and adds it to the first file. If the form is a scan, only the Reader can tell, so a person chooses between the two files instead.
+- If one broker sends the same business again, the second email is held and gets no submission ID. An assistant downloads anything new and adds it to the first file. This also works without an application form, if the files, the subject or the message name the business. If only a scan names it, only the Reader can tell, so a person chooses between the two files instead.
 - A plain thank-you is kept with the file and changes nothing. Any other reply makes the agents read the file again.
 - If a broker uses an old reference to send an application for another business, it gets its own file.
 - Brokers are never told about each other.

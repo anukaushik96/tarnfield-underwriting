@@ -451,7 +451,7 @@ def test_a_new_client_named_only_in_the_message_is_not_mixed_in(world, receipts)
 
 def test_a_mail_system_that_answers_every_receipt_does_not_go_on_for_ever(world, receipts, monkeypatch):
     answered = []
-    for bring in ([], [("image001.png", PICTURE)], [LOSS_RUNS]):  # a plain answer, one with a logo, and one that even attaches a file
+    for bring in ([], [("image001.png", PICTURE)], [LOSS_RUNS_2]):  # a plain answer, one with a logo, and one that even attaches a file
         receipts.clear()
         mail(f"start{len(bring)}{len(answered)}", "Property cover", files=[APPLICATION], sender=f"intake{len(answered)}@gmail.com")
         run_all()
@@ -701,3 +701,53 @@ def test_loading_a_sample_twice_does_not_spoil_the_quality_page(world):
     c = signed_in("Sam")
     assert only_one() and "Held by mistake" not in c.get("/admin/quality").text
     assert "0 of 2" in signed_in("Victor").get("/insights").text  # no email was stopped as unsafe
+
+
+SCHEDULE = sample("01-clean-manufacturer", "schedule_of_values.xlsx")
+
+
+@pytest.mark.parametrize("subject,body,files", [
+    ("One more file", "Please see attached", [LOSS_RUNS]),  # only the file says which business it is
+    ("Updated values", "Please see attached", [SCHEDULE]),
+    ("Loss runs for Larkfield Precision Components", "As promised", []),
+    ("A question", "Any news on Larkfield Precision\nComponents, Inc.?", [])])
+def test_a_second_email_without_a_form_is_held_when_it_names_the_business(world, subject, body, files):
+    mail("a", "New submission", files=[APPLICATION])
+    run_all()
+    first, before = must("select * from submissions"), agents_run()
+    e = mail("b", subject, body=body, files=files)
+    run_all()
+    assert held_ref(e) == first["ref"] and only_one() and must("select * from submissions") == first and agents_run() == before
+    page = signed_in("Maya").get(f"/held/{e}").text
+    assert ("Download" in page) == bool(files) and "put it in the note" in page
+
+
+def test_an_email_without_a_form_opens_its_own_submission_when_it_is_about_something_else(world):
+    mail("a", "New submission", files=[APPLICATION])
+    run_all()
+    other_runs = sample("04-excluded-operations", "loss_runs.pdf")
+    ids = [mail("business", "Loss runs", files=[other_runs]),
+           mail("new", "A new client", body="They are similar to Larkfield Precision Components.", files=[other_runs]),
+           mail("broker", "Loss runs for Larkfield Precision Components", files=[LOSS_RUNS], sender="jo@caldwellrisk.com"),
+           mail("part", "Larkfield Foods", body="Terms please"),
+           mail("quoted", "Hello", body="Could you call me?\n\n> Loss runs for Larkfield Precision Components")]
+    run_all()
+    assert [verdict(i) for i in ids] == ["clear"] * 5 and must("select count(*) n from submissions")["n"] == 6
+
+
+def test_an_email_about_next_year_is_not_held_for_last_year(world):
+    mail("a", "New submission", files=[APPLICATION])
+    run_all()
+    q("update submissions set effective=current_date - 270, status='quoted'")
+    e = mail("b", "Larkfield Precision Components renewal", files=[LOSS_RUNS])
+    run_all()
+    assert verdict(e) == "clear" and must("select count(*) n from submissions")["n"] == 2
+
+
+def test_the_files_say_best_which_business_it_is(world):
+    mail("a", "New submission", files=[APPLICATION])
+    mail("b", "New submission", files=[ANOTHER_BUSINESS])
+    run_all()
+    e = mail("c", "Starling Display Company, and also this", body="Please see attached", files=[LOSS_RUNS])
+    run_all()
+    assert held_ref(e) == must("select ref from submissions where insured ilike 'larkfield%%'")["ref"]

@@ -190,6 +190,18 @@ def name_key(s: str) -> str:
     return re.sub(r"[^a-z0-9]", "", s)
 
 
+def _plain(s: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", re.sub(r"['\u2019`]", "", (s or "").lower()).replace("&", " and ")))
+
+
+def mentions(text: str, name: str) -> bool:
+    """Is this business named in the text, with or without "Inc" or "LLC"? Only whole words count.
+    A name of one word, such as Crown LLC, has to be written in full, because one word alone is often something else."""
+    words = _plain(name).removeprefix("the ").split()
+    short = [w for w in words if name_key(w)]
+    return bool(short) and f" {' '.join(short if len(short) > 1 else words)} " in f" {_plain(text)} "
+
+
 def same_name(a: str, b: str) -> bool:
     """One business, allowing for a short form or a typing mistake in its name."""
     a, b = name_key(a), name_key(b)

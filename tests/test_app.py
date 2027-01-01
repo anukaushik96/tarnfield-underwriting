@@ -656,6 +656,6 @@ def test_mentioning_an_earlier_file_does_not_mix_two_businesses(world, monkeypat
         mail_in(provider, "More for you", f"For {ref}", files=[(name, file)])  # the same business, a corrected form included
         run_all()
     assert must("select round from submissions where ref=%s", [ref])["round"] == 3
-    inbox.store(provider_id="upload:n", source="upload", from_name="Rae", from_addr="rae@gmail.com", subject="By hand", body=f"See also {ref}", files=[("loss_runs.pdf", runs)], actor=person("Maya"))
+    inbox.store(provider_id="upload:n", source="upload", from_name="Rae", from_addr="rae@gmail.com", subject="By hand", body=f"See also {ref}", files=[("loss_runs.pdf", (inbox.SAMPLES / "05-above-authority/loss_runs.pdf").read_bytes())], actor=person("Maya"))
     run_all()
     assert must("select count(*) n from submissions")["n"] == 3

@@ -15,7 +15,7 @@ from . import agents, history, inbox, phishing, policy, replies
 from . import documents as docs
 from .db import audit, must, one, q, set_setting, setting, tx
 from .guide import classify, money, relevant
-from .rules import address_key, against_history, allowed_outcomes, check_rules, incurred, more_rules, name_key, relate, same_name, same_request, schedule_total, tax_key, tells_of_others, to_date, total_value
+from .rules import address_key, against_history, allowed_outcomes, check_rules, incurred, mentions, more_rules, name_key, relate, same_name, SAME_REQUEST_DAYS, same_request, schedule_total, tax_key, tells_of_others, to_date, total_value
 
 LEASE = "4 minutes 50 seconds"  # just under the longest a request may run
 MAX_ATTEMPTS = 3
@@ -237,30 +237,42 @@ def _forms(files: list[tuple[str, list[dict]]]) -> list[dict]:
         if name := docs.applicant({"pages": pages}, filename):
             text = "\n".join(p["text"] for p in pages)
             starts = STARTS.search(text)
-            out.append({"name": name_key(name), "tax": {tax_key(x) for x in TAX_ID.findall(text)}, "effective": to_date(starts[1]) if starts else None})
+            out.append({"insured": name, "name": name_key(name), "tax": {tax_key(x) for x in TAX_ID.findall(text)}, "effective": to_date(starts[1]) if starts else None})
     return out
+
+
+ANOTHER = re.compile(r"\b(?:new|another|different|other) (?:client|insured)\b|\b(?:another|different|other|sister) (?:business|company|firm)\b|\bsimilar to\b", re.I)
 
 
 def _sent_before(c, m: dict, parsed: list) -> dict | None:
     """The submission this broker already has with us for the same business and the same request, if code can tell before an agent reads anything.
-    A scan cannot be read here. Unless it is the very same file again, it opens its own submission, and the two are compared after the Reader."""
+    The application form says it best. Without one that code can read, the business may be named in the files, the subject or the message.
+    A scan that nobody names opens its own submission, unless it is the very same file again, and the two are compared after the Reader."""
     forms, sent = _forms([(f["filename"], p["pages"]) for f, p in parsed]), {f["sha256"] for f in m["files"]}
+    files_say = "\n".join(f"{f['filename']}\n{p['pages'][0]['text'] if p['pages'] else ''}" for f, p in parsed)  # a file says whose it is on its first page
+    sender_says = "" if ANOTHER.search(said := f"{m['subject']}\n{replies.typed(m)}") else said  # "a new client, similar to ..." is not about the business it names
+    tax_ids = {tax_key(x) for x in TAX_ID.findall(files_say)}
+    named: list[tuple[int, int, dict]] = []
     for s in sorted(q("select * from submissions order by id desc", [], c), key=lambda s: s["status"] in FINISHED):  # one that is still open comes first
         if not phishing.same_sender(s["broker_email"], m["from_addr"]):
             continue
         files = q("select id, filename, kind, sha256 from documents where submission_id=%s order by id", [s["id"]], c)
         tax = one("select value from extracted_values where submission_id=%s and field='tax_id' and current order by id desc limit 1", [s["id"]], c)
-        known = {"names": {name_key(s["insured"])}, "tax": tax_key(tax["value"] if tax else ""), "effective": s["effective"]}
+        known = {"names": [s["insured"]], "tax": tax_key(tax["value"] if tax else ""), "effective": s["effective"]}
         if s["insured"] in UNNAMED:  # not read yet, so its form is compared instead
             theirs = _forms([(d["filename"], q("select text from document_pages where document_id=%s order by page", [d["id"]], c)) for d in files])
-            known = {"names": {x["name"] for x in theirs}, "tax": "", "effective": next((x["effective"] for x in theirs if x["effective"]), None)}
+            known = {"names": [x["insured"] for x in theirs], "tax": "", "effective": next((x["effective"] for x in theirs if x["effective"]), None)}
         if forms:
-            same = all((known["tax"] in x["tax"] if known["tax"] and x["tax"] else x["name"] in known["names"] - {""}) for x in forms)
-        else:
-            same = any(d["kind"] == "application" and d["sha256"] in sent for d in files)
-        if same and all(same_request(x["effective"], known["effective"]) for x in forms):
+            keys = {name_key(n) for n in known["names"]} - {""}
+            if all((known["tax"] in x["tax"] if known["tax"] and x["tax"] else x["name"] in keys) and same_request(x["effective"], known["effective"]) for x in forms):
+                return s
+        elif any(d["kind"] == "application" and d["sha256"] in sent for d in files):
             return s
-    return None
+        elif not known["effective"] or (m["received_at"].date() - known["effective"]).days <= SAME_REQUEST_DAYS:  # cover that began long ago: this is about the next year
+            if known["tax"] in tax_ids - {""}:
+                return s
+            named += [(text is files_say, len(n), s) for text in (files_say, sender_says) for n in known["names"] if mentions(text, n)]
+    return max(named, key=lambda x: x[:2])[2] if named else None  # what the files say counts most, then the longest name: "Larkfield Foods" is not "Larkfield"
 
 
 NEW_IN_TEXT = re.compile(r"\b(?:new|another|different|separate|additional) (?:client|insured|submission|account)\b|\bnew business (?:for you|submission|attached)\b|\bsister (?:company|business|firm)\b", re.I)
