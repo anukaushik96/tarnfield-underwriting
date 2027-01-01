@@ -63,7 +63,7 @@ Renewals, mid-term changes, claims handling and pricing.
 
 ## Limits of this demo
 
-- The appetite guide, limits and all data are invented. An underwriter needs to replace the guide before real use.
+- The appetite guide and all data are invented. An underwriter needs to replace the guide before real use. The underwriter limits ($10 million and $50 million) come from the client.
 - Google's free plan may use data to improve its products, so only invented data belongs here.
 - No antivirus scanning or single sign-on yet.
 - The app does not yet test for unfair patterns across many decisions.
