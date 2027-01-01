@@ -96,7 +96,7 @@ Code compares every new submission with the earlier ones: tax ID first, then nam
 
 | What it finds | What happens |
 |---|---|
-| Another broker's open submission, or the same request sent twice | **Both are paused.** Nobody can approve a quote on either until a person chooses one. The other is closed with the reason, and can be opened again. A file still waiting for that choice has been read, but the Analyst and Reviewer run only if it is kept. If an underwriter already has the first file, the second is analysed straight away so they can compare. |
+| Another broker's open submission, or the same request sent twice | **Both are paused.** Nobody can approve a quote on either until a person chooses one. The other is closed with the reason, and can be opened again. A file still waiting for that choice has been read, but the Analyst and Reviewer run only if it is kept. If an underwriter already has the first file, the second is analysed straight away so they can compare. If the same broker sent both, the second is analysed without waiting, and files that only the closed one has are copied to the one that is kept. |
 | Same request, already quoted or declined | Flagged with that decision. A person has to settle it before a quote. |
 | The same broker, with cover dates more than 90 days apart | Shown as another open request. Nothing is paused. |
 | An earlier request that was decided, with cover dates more than 90 days apart | A returning business, not a duplicate. The earlier decision and reason are shown as history. |
@@ -158,7 +158,7 @@ Please challenge these. They are the decisions I would confirm with the client f
 13. New senders are allowed through if everything else is clean, because brokers change and assessors may write from Gmail. Being unknown is shown, but does not hold an email by itself.
 14. No filter catches everything. This one prefers to hold a good email over letting a bad one pass. It does not scan for viruses with an antivirus engine, which production would need.
 15. A held email with a critical warning can be released only by the super user, with a written reason.
-16. Emails to brokers are drafted by the agent, sent only when a person approves them, and only to the address that wrote in. The one exception is a fixed receipt with the reference number, sent once when an emailed submission is opened. Held email and files added by hand get none. Sample brokers have made-up addresses, so those messages are recorded and not sent. Without a verified domain, Resend may also refuse to deliver to other people's addresses. The screen says when that happens.
+16. Emails to brokers are drafted by the agent, sent only when a person approves them, and only to the address that wrote in. The one exception is a fixed receipt with the reference number, sent once when an emailed submission is opened. Held email and files added by hand get none, and a preview never sends email. Sample brokers have made-up addresses, so those messages are recorded and not sent. Without a verified domain, Resend may also refuse to deliver to other people's addresses. The screen says when that happens.
 
 **About the policy system**
 

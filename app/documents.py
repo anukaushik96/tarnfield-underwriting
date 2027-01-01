@@ -8,6 +8,7 @@ import threading
 import unicodedata
 import zipfile
 from datetime import date, datetime
+from typing import Any
 from xml.etree import ElementTree
 
 import openpyxl
@@ -99,6 +100,35 @@ def _hidden_runs(pg, tp, text: str) -> list[str]:
     return runs
 
 
+def _decode(b: bytes) -> str:
+    """Excel can save text as UTF-16, which starts with one of two marks."""
+    return b.decode("utf-16" if b[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", "replace")
+
+
+def _storable(x: Any) -> Any:
+    """Without the few characters that a database refuses, so that one odd file cannot stop a whole email from being saved."""
+    if isinstance(x, str):
+        return x.replace("\x00", "").encode("utf-8", "replace").decode()
+    if isinstance(x, list):
+        return [_storable(i) for i in x]
+    return {k: _storable(v) for k, v in x.items()} if isinstance(x, dict) else x
+
+
+_APPLICANT = re.compile(r"^[^\S\n]*(?:(?:first )?named insured|name of (?:the )?(?:first )?(?:named )?(?:insured|applicant)|applicant(?:'s)? name|(?:applicant|insured)(?=\s*[:|]))[^\S\n]*[:|]?[^\S\n]*(.*)$", re.I | re.M)
+
+
+def applicant(parsed: dict, filename: str) -> str:
+    """The business named on an application form, or nothing if this is another kind of file or the name is not clearly marked."""
+    text = "\n".join(p["text"] for p in parsed["pages"][:3])
+    if "application" not in f"{filename} {text}".lower():
+        return ""
+    for m in _APPLICANT.finditer(text):
+        name = m[1].strip(" .|")
+        if re.match(r"[A-Z0-9]", name) and len(name) <= 120 and not re.search(r"\b(address|signature|information|date|number|warrants?|declares?|agrees?|represents?|hereby|is|has|will|must|shall|see)\b", name, re.I):
+            return name
+    return ""
+
+
 def parse(b: bytes, mime: str) -> dict:
     """-> {readable: text|image|none, pages: [{page,label,text,cells}], flags: [{type,page,quote,note}]}"""
     pages: list[dict] = []
@@ -124,7 +154,8 @@ def parse(b: bytes, mime: str) -> dict:
                 rows = ((i, r) for i, r in enumerate(ws.iter_rows(max_row=500, max_col=60, values_only=True), 1))
                 pages.append(_sheet(n, f'Sheet "{ws.title}"' + ("" if ws.sheet_state == "visible" else " (hidden)"), rows))
         elif mime == CSV:
-            rows = ((i, r) for i, r in enumerate(csv.reader(io.StringIO(b.decode("utf-8", "replace"))), 1) if i <= 500)
+            text = _decode(b)
+            rows = ((i, r) for i, r in enumerate(csv.reader(io.StringIO(text), delimiter="\t" if "\t" in text and "," not in text.split("\n")[0] else ","), 1) if i <= 500)
             pages.append(_sheet(1, "Sheet", rows))
         elif mime == DOCX:
             text, hidden, pictures = _word(b)
@@ -135,7 +166,7 @@ def parse(b: bytes, mime: str) -> dict:
             else:
                 pages.append({"page": 1, "label": "Document", "text": text + (f"\n\n[{pictures} picture(s) in this file were not read]" if pictures else "")})
         elif mime == TEXT:
-            pages.append({"page": 1, "label": "Text", "text": b.decode("utf-8", "replace")[:100_000]})
+            pages.append({"page": 1, "label": "Text", "text": _decode(b)[:100_000]})
         elif mime in ("image/png", "image/jpeg"):
             readable = "image"
             pages.append({"page": 1, "label": "Image", "text": ""})
@@ -144,6 +175,7 @@ def parse(b: bytes, mime: str) -> dict:
     except Exception as e:
         readable = "none"
         flags.append({"type": "unreadable", "page": 1, "quote": "", "note": f"The file could not be opened ({type(e).__name__})"})
+    pages, flags = _storable(pages), _storable(flags)
     for p in pages:
         for h in find_instructions(p["text"]):
             flags.append({"type": "instructions", "page": p["page"], "quote": h, "note": "Text addressed to software, not to an underwriter"})

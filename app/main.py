@@ -222,6 +222,7 @@ QUEUE = """select s.*, s.effective - current_date starts_in, u.name owner, r.out
     (select count(*) from findings f where f.submission_id=s.id and f.round=s.round and f.severity='stop' and f.resolved_at is null) stops,
     (select count(*) from findings f where f.submission_id=s.id and f.round=s.round and f.severity='check' and f.resolved_at is null) checks,
     exists (select 1 from findings f where f.submission_id=s.id and f.round=s.round and f.source='rule' and f.kind='duplicate' and starts_with(f.title, 'Same business as') and f.resolved_at is null) must_choose,
+    exists (select 1 from findings f where f.submission_id=s.id and f.round=s.round and f.source='rule' and f.kind='duplicate' and starts_with(f.title, 'Same business as') and not starts_with(f.detail, 'The same broker') and f.resolved_at is null) two_brokers,
     (select d.outcome from decisions d where d.submission_id=s.id order by d.id desc limit 1) decided,
     (select d.created_at from decisions d where d.submission_id=s.id order by d.id desc limit 1) decided_at
   from submissions s left join users u on u.id=s.owner_id
@@ -317,17 +318,21 @@ def next_step(user: dict, c: dict, can: dict, over: bool, same: list, links: lis
     suggest = MEANS[rec["outcome"]] if rec and s["stage"] != "failed" else ""
     red = "the red point" if len(stops) == 1 else f"the {len(stops)} red points"
     pair = [r for r in same if r["relation"] == "duplicate" and r["sure"] and r["status"] != "preparing"]
+    two = any(r["other_broker"] for r in pair)  # otherwise one broker sent the same business twice
     theirs = next((r for r in pair if r["status"] in ("underwriter", "referred")), None) if user["role"] == "assistant" else None  # then it is not the assistant's choice
     if can["choose"]:
         actions_ = [("decide", "Decide")] if can["decide"] else [("ask", "Ask the broker"), ("pass", "Pass to an underwriter"), ("files", "Add files")]
         if s["status"] == "waiting_broker":
             actions_ = actions_[1:]
         if theirs:
-            text, why, main = "Next: pass it to the underwriter", f"Another broker sent this business too, and {theirs['ref']} is already with {'an underwriter' if theirs['status'] == 'underwriter' else 'higher authority'}, so they choose.", "pass"
+            text, why, main = "Next: pass it to the underwriter", f"{'Another broker sent this business too' if theirs['other_broker'] else 'The same broker sent this business before'}, and {theirs['ref']} is already with {'an underwriter' if theirs['status'] == 'underwriter' else 'higher authority'}, so they choose.", "pass"
         elif pair:  # one thing to do here, so nothing else competes with it
-            names = {"ask": "Not sure? Ask the broker for a signed letter", "decide": "Decide something else"}
+            names = {"ask": "Not sure? Ask the broker for a signed letter" if two else "Not sure? Ask the broker", "decide": "Decide something else"}
             actions_ = [(k, names[k]) for k, _ in actions_ if k in names]
-            text, why, main = "Next: choose a broker", "Two brokers sent this business. Both files are paused until you keep one." + (" The agents analyse this file only if you keep it." if s["stage"] == "hold" else ""), "choose"
+            if not two:
+                text, why, main = "Next: choose which file to go on with", "The same broker sent this business twice. Files that are only in the other one are copied to the file you keep, and the agents read them.", "choose"
+            else:
+                text, why, main = "Next: choose a broker", "Two brokers sent this business. Both files are paused until you keep one." + (" The agents analyse this file only if you keep it." if s["stage"] == "hold" else ""), "choose"
         elif can["decide"]:
             main = "decide"
             if over:
@@ -348,7 +353,7 @@ def next_step(user: dict, c: dict, can: dict, over: bool, same: list, links: lis
             text, why, main = "Next: ask the broker", "The message is drafted. Nothing is sent until you approve it." if draft else "Something is missing or does not add up.", "ask"
         else:
             text, why, main = "Next: pass it to an underwriter", f"{suggest} An underwriter decides.", "pass"
-        return {"text": text, "why": why, "main": main, "actions": actions_, "pair": pair}
+        return {"text": text, "why": why, "main": main, "actions": actions_, "pair": pair, "two": two}
     wait = {"assistant": "An assistant is getting this ready", "waiting_broker": "Waiting for the broker's reply", "underwriter": f"{s['owner']} is deciding", "referred": "A higher authority is deciding"}.get(s["status"])
     if wait and s["stage"] == "hold" and s["status"] == "assistant":
         return {"text": "Paused: an assistant must choose between two brokers", "why": "Both sent this business. The agents analyse only the one that is kept.", "main": None, "actions": []}
@@ -484,6 +489,11 @@ def open_doc(doc_id: int) -> dict:
     return d
 
 
+def may_download(d: dict, user: dict) -> bool:
+    """Files of a held email stay shut, except when it passed the security checks and only waits for a person to say where it belongs."""
+    return d["submission_id"] is not None or user["role"] in ("assistant", "super") and pipeline.is_unclear(must("select signals from emails where id=%s", [d["email_id"]]))
+
+
 @app.get("/doc/{doc_id}")
 def view_doc(request: Request, doc_id: int, user: Person, page: int = 1, quote: str = ""):
     d = open_doc(doc_id)
@@ -536,7 +546,9 @@ def page_image(doc_id: int, n: int, user: Person):
 
 @app.get("/file/{doc_id}")
 def file(doc_id: int, user: Person):
-    d = open_doc(doc_id)
+    d = must("select * from documents where id=%s", [doc_id])
+    if not may_download(d, user):
+        raise HTTPException(403, "Files from held email cannot be opened.")
     safe = re.sub(r"[^\w.\- ]", "_", d["filename"])
     return Response(bytes(d["content"]), media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{safe}"', "Content-Security-Policy": "sandbox"})
 
@@ -547,18 +559,26 @@ def file(doc_id: int, user: Person):
 def held(request: Request, user: Annotated[dict, role("assistant", "super")]):
     return page(request, "held.html", user, mails=q("select * from emails where verdict='held' order by id desc"), waiting=q("select id,from_name,from_addr,subject,received_at from emails where verdict='pending' order by id"),
                 done=q("select e.*, u.name reviewer from emails e join users u on u.id=e.reviewed_by where verdict in ('released','rejected') order by reviewed_at desc limit 15"),
-                automatic=q("select * from emails where verdict='rejected' and reviewed_by is null and reviewed_reason like 'Automatic reply%%' order by id desc limit 15", []))
+                automatic=q("select * from emails where verdict='rejected' and reviewed_by is null and reviewed_reason=%s order by id desc limit 100", [inbox.AUTOMATIC]))
 
 
 @app.get("/held/{email_id}")
 def held_one(request: Request, email_id: int, user: Annotated[dict, role("assistant", "super")]):
     m = must("select e.*, u.name reviewer from emails e left join users u on u.id=e.reviewed_by where e.id=%s", [email_id])
-    return page(request, "held_one.html", user, m=m, text=m["body"].strip() or phishing.html_to_text(m["html"]), links=phishing.links_in(m["body"], m["html"]), files=q("select filename,mime,size from documents where email_id=%s", [email_id]))
+    return page(request, "held_one.html", user, m=m, text=m["body"].strip() or phishing.html_to_text(m["html"]), links=phishing.links_in(m["body"], m["html"]), files=q("select id,filename,mime,size from documents where email_id=%s order by id", [email_id]),
+                unclear=next((x for x in m["signals"] if x["id"] == "unclear"), None), automatic=m["verdict"] == "rejected" and not m["reviewed_by"] and m["reviewed_reason"] == inbox.AUTOMATIC)
 
 
 @app.post("/held/{email_id}")
 def held_act(request: Request, email_id: int, user: Person, do: Text, reason: Text = ""):
-    (actions.release if do == "release" else actions.reject)(user, email_id, reason)
+    if do == "check":
+        actions.not_automatic(user, email_id)
+        flash(request, "It goes through the checks now, like any other email.")
+        return go("/held")
+    opened = (actions.release if do == "release" else actions.reject)(user, email_id, reason)
+    if do == "release" and not opened:
+        flash(request, "Marked as safe. It is still held, because someone has to say where it belongs.")
+        return go(f"/held/{email_id}")
     flash(request, "Released. The agents will read it next." if do == "release" else "Rejected. No agent will read it.")
     return go("/held")
 
@@ -589,7 +609,7 @@ def insights(request: Request, user: Annotated[dict, role("authority", "super")]
     t = must("""select percentile_cont(0.5) within group (order by extract(epoch from prepared_at-created)) prep, percentile_cont(0.5) within group (order by extract(epoch from first_response_at-created)) resp, count(*) n
                 from (select s.prepared_at, s.first_response_at, (select min(at) from audit_events a where a.submission_id=s.id) created from submissions s) x""")
     return page(request, "insights.html", user, ds=ds, judged=[d for d in ds if d["agreed"] is not None], t=t,
-                mail=must("select count(*) n, count(*) filter (where verdict in ('held','released','rejected') and checked_at is not null) stopped, count(*) filter (where verdict='released') released from emails"),
+                mail=must("""select count(*) n, count(*) filter (where verdict in ('held','released','rejected') and checked_at is not null and not (score < 50 and signals @> '[{"id": "unclear"}]')) stopped, count(*) filter (where verdict='released') released from emails"""),
                 fixes=q("select v.field, count(*) n from extracted_values v where v.set_by is not null group by 1 order by 2 desc limit 8"),
                 checks=q("select check_result, count(*) n from extracted_values where set_by is null group by 1 order by 2 desc"),
                 runs=q("select agent, count(*) n, count(*) filter (where status='failed') failed, round(avg(extract(epoch from finished_at-started_at))) secs, sum(tokens_in) tin, sum(tokens_out) tout from agent_runs group by 1 order by min(id)"))

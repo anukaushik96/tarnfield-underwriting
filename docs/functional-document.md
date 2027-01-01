@@ -17,7 +17,7 @@ Brokers email insurance submissions for US commercial property and liability. Th
 
 ## The journey of a submission
 
-1. **Email arrives.** Coded checks and the Security agent look for phishing. Anything doubtful is held for a person, and its attachments are not opened. Files that an assistant adds by hand skip the Security agent, but code still checks them. When an emailed submission is opened, the broker gets an automatic receipt with its reference. A later email that gives the reference, in the subject or the message, joins the same submission if the same broker sent it.
+1. **Email arrives.** Coded checks and the Security agent look for phishing. Anything doubtful is held for a person, and its attachments are not opened. Files that an assistant adds by hand skip the Security agent, but code still checks them. When an emailed submission is opened, the broker gets an automatic receipt with its reference. A later email that gives the reference, in the subject or the message, joins the same submission if the same broker sent it. Quoted text does not count. If it names two submissions, answers a finished one, or looks like new business, it waits under Held email and a person decides where it belongs. Out-of-office replies and bounces are set aside there, and a person can send one through the checks if it was a real message.
 2. **Reading.** The Reader agent pulls out the details, each with its page and exact words.
 3. **Analysis.** The Analyst agent runs the rules, looks up past policies and similar submissions, and recommends quote, decline, refer or ask the broker.
 4. **Review.** The Reviewer agent tries to prove the analysis wrong. A challenge sends it back once.
@@ -31,6 +31,9 @@ Brokers email insurance submissions for US commercial property and liability. Th
 - A quote cannot be approved while a serious point is open.
 - The person who refers a file cannot also decide it.
 - If two brokers send the same business, both files are paused until a person chooses. A file that has not been analysed yet waits for that choice first.
+- If one broker sends the same business twice, both are analysed. Files that only the closed one has are copied to the one that is kept.
+- A plain thank-you is kept with the file and changes nothing. Any other reply makes the agents read the file again.
+- If a broker uses an old reference to send an application for another business, it gets its own file.
 - Brokers are never told about each other.
 - Links to shared drives are never opened by an agent.
 - The audit trail, decisions and guide versions cannot be edited. The one exception is the super user's "Clear the demo" button.

@@ -3,6 +3,8 @@ import json
 import os
 import pathlib
 import re
+import time
+from datetime import datetime, timedelta, timezone
 from email.utils import parseaddr
 from typing import Any
 
@@ -10,11 +12,19 @@ import httpx
 from psycopg.types.json import Jsonb
 
 from . import documents as docs
-from . import phishing
+from . import phishing, replies
 from .db import audit, must, one, q, set_setting, setting, tx
 
 API = "https://api.resend.com"
 SAMPLES = pathlib.Path(__file__).resolve().parent.parent / "samples"
+
+
+GIVE_UP = timedelta(minutes=30)  # how long one email may fail before a person gets what there is of it
+SYNC_SECONDS = 45  # leaves room in one request for the piece of work that follows
+
+
+class KeyRefused(RuntimeError):
+    """No email can be read until this is fixed, so there is no point in trying the next one."""
 
 
 def key() -> str | None:
@@ -28,7 +38,7 @@ def address() -> str:
 def _get(c: httpx.Client, path: str, **kw) -> Any:
     r = c.get(API + path, headers={"Authorization": f"Bearer {key()}"}, **kw)
     if r.status_code in (401, 403):
-        raise RuntimeError("Resend refused the key. Reading mail needs a key with Full access, not Sending access.")
+        raise KeyRefused("Resend refused the key. Reading mail needs a key with Full access, not Sending access.")
     if r.is_error:
         try:
             why = str(r.json().get("message", ""))
@@ -39,35 +49,71 @@ def _get(c: httpx.Client, path: str, **kw) -> Any:
 
 
 def sync() -> int:
-    """Fetch new mail. Safe to call at any time: each message is stored once."""
+    """Fetch new mail. Safe to call at any time: each message is stored once.
+    An email that cannot be read never holds up the others. It is tried again, and after a while a person gets what there is."""
     if not key():
         return 0
-    new = 0
+    new, now, stop = 0, datetime.now(timezone.utc), time.monotonic() + SYNC_SECONDS
+    failing: dict[str, str] = setting("inbox_failing") or {}  # email id -> when it first failed
+    before = dict(failing)
     with httpx.Client(timeout=25) as c:
         listed = _get(c, "/emails/receiving", params={"limit": 25}).get("data") or []
-        have = {r["provider_id"] for r in q("select provider_id from emails where provider_id = any(%s)", [[f"resend:{m['id']}" for m in listed]])}
-        for m in reversed(listed):
-            if f"resend:{m['id']}" not in have and fetch(m["id"], c):
-                new += 1
-    set_setting("inbox_checked", {"ok": True, "new": new})
+        found = {m["id"]: m for m in reversed(listed)}
+        ids = [i for i in found if i not in failing] + list(failing)  # the ones that failed go last, also when they are no longer among the newest
+        have = {r["provider_id"] for r in q("select provider_id from emails where provider_id = any(%s)", [[f"resend:{i}" for i in ids]])}
+        for i in ids:
+            if f"resend:{i}" in have:
+                failing.pop(i, None)
+                continue
+            if time.monotonic() > stop:
+                break
+            give_up = i in failing and now - datetime.fromisoformat(failing[i]) > GIVE_UP
+            try:
+                new += fetch(i, c, found.get(i, {}) if give_up else None)
+                failing.pop(i, None)
+            except KeyRefused:
+                raise
+            except Exception as e:
+                if i not in failing:
+                    audit("System", "Email could not be read yet", detail={"why": f"{type(e).__name__}: {e}"[:200], "email": i})
+                failing.setdefault(i, now.isoformat())
+    if failing != before:
+        set_setting("inbox_failing", failing)
+    set_setting("inbox_checked", {"ok": False, "new": new, "why": f"{len(failing)} email{' ' if len(failing) == 1 else 's '}could not be read yet. Trying again. Other mail is not affected."} if failing else {"ok": True, "new": new})
     return new
 
 
-def fetch(email_id: str, c: httpx.Client | None = None) -> bool:
+def fetch(email_id: str, c: httpx.Client | None = None, last_try: dict | None = None) -> bool:
+    """last_try: what the list says about an email that kept failing. It is then stored without the parts that cannot be read, and held."""
     if c is None:
         with httpx.Client(timeout=25) as c2:
             return fetch(email_id, c2)
-    m = _get(c, f"/emails/receiving/{email_id}")
+    unread = False
+    try:
+        m = _get(c, f"/emails/receiving/{email_id}")
+    except KeyRefused:
+        raise
+    except Exception:
+        if last_try is None:
+            raise
+        m, unread = last_try, True
     files = []
     for a in m.get("attachments") or []:
         name = a.get("filename") or "attachment"
         if (a.get("size") or 0) > docs.MAX_FILE_BYTES or len(files) >= 12:
             files.append((name, b""))
             continue
-        link = _get(c, f"/emails/receiving/{email_id}/attachments/{a['id']}")
-        r = c.get(link["download_url"])  # a signed link: our key is not sent with it
-        r.raise_for_status()
-        files.append((name, r.content))
+        try:
+            link = _get(c, f"/emails/receiving/{email_id}/attachments/{a['id']}")
+            r = c.get(link["download_url"])  # a signed link: our key is not sent with it
+            r.raise_for_status()
+            files.append((name, r.content))
+        except KeyRefused:
+            raise
+        except Exception:
+            if last_try is None:
+                raise
+            files.append((name, b""))
     name, addr = parseaddr(m.get("from") or "")
     headers = m.get("headers") or {}
     if isinstance(headers, list):
@@ -80,30 +126,33 @@ def fetch(email_id: str, c: httpx.Client | None = None) -> bool:
     to = m.get("to") or ""
     return store(provider_id=f"resend:{email_id}", source="email", from_name=name or parseaddr(str(headers.get("from", "")))[0], from_addr=addr,
                  to_addr=", ".join(to) if isinstance(to, list) else to, reply_to=parseaddr(reply or "")[1], subject=m.get("subject") or "",
-                 body=m.get("text") or "", html=m.get("html") or "", message_id=m.get("message_id") or "", auth=auth, files=files, received_at=m.get("created_at"), auto_reply=is_auto_reply(headers, addr, m.get("subject") or "", files)) is not None
+                 body=m.get("text") or "", html=m.get("html") or "", message_id=m.get("message_id") or "", auth=auth, files=files, received_at=m.get("created_at"), unread=unread, auto_reply=is_auto_reply(headers, addr, m.get("subject") or "", files)) is not None
 
 
 def _auth_from_header(h: str) -> dict:
     return {k: v[1].lower() for k in ("spf", "dkim", "dmarc") if (v := re.search(rf"\b{k}=(\w+)", h, re.I))}
 
 
-def store(*, provider_id: str, source: str, from_addr: str, files: list[tuple[str, bytes]], from_name="", to_addr="", reply_to="", subject="", body="", html="", message_id="", auth: dict | None = None, received_at=None, sample_key=None, actor: Any = "System", auto_reply=False) -> int | None:
+def store(*, provider_id: str, source: str, from_addr: str, files: list[tuple[str, bytes]], from_name="", to_addr="", reply_to="", subject="", body="", html="", message_id="", auth: dict | None = None, received_at=None, sample_key=None, actor: Any = "System", unread=False, auto_reply=False) -> int | None:
     """Save the message and run the coded checks. Returns nothing if it was already stored."""
     def clean(s):
         return (s or "").replace("\x00", "")
     mail: dict[str, Any] = {"source": source, "from_name": clean(from_name), "from_addr": clean(from_addr).lower(), "reply_to": clean(reply_to), "subject": clean(subject)[:500], "body": clean(body)[:200_000], "html": clean(html)[:400_000], "auth": auth or {},
                             "files": [{"filename": re.sub(r"[\\/\x00-\x1f]", "_", n)[:180], "content": b, "mime": docs.sniff(b, n)} for n, b in files]}
-    thread = find_thread(mail)
-    signals = phishing.check_email(mail, q("select name,domain from brokers"), thread["broker_email"] if thread else None)
+    about = named(mail)
+    stranger = about[0]["broker_email"] if about and not any(phishing.same_sender(s["broker_email"], mail["from_addr"]) for s in about) else None
+    signals = phishing.check_email(mail, q("select name,domain from brokers"), stranger)
     for f in mail["files"]:
         if not f["content"]:
-            signals.append({"level": "high", "id": "file-size", "title": "Attachment too large to check", "detail": f"{f['filename']} is over {docs.MAX_FILE_BYTES // 1024 // 1024} MB or beyond the first 12 files."})
+            signals.append({"level": "high", "id": "file-size", "title": "Attachment could not be checked", "detail": f"{f['filename']} could not be downloaded, is over {docs.MAX_FILE_BYTES // 1024 // 1024} MB, or is beyond the first 12 files. Ask the sender to send it again."})
+    if unread:
+        signals.append({"level": "high", "id": "unread", "title": "The email could not be read", "detail": "The email service listed it but never handed it over. Only the sender and subject are known. Ask the sender to send it again."})
     with tx() as c:
         row = one("""insert into emails(provider_id,source,sample_key,from_name,from_addr,to_addr,reply_to,subject,body,html,message_id,auth,received_at,score,critical,signals,verdict,reviewed_reason)
             values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,coalesce(%s::timestamptz,now()),%s,%s,%s,%s,%s) on conflict (provider_id) do nothing returning id""",
                   [provider_id, source, sample_key, mail["from_name"], mail["from_addr"], clean(to_addr), mail["reply_to"], mail["subject"], mail["body"], mail["html"], clean(message_id), Jsonb(mail["auth"]), received_at,
                    phishing.score(signals), any(s["level"] == "critical" for s in signals), Jsonb(signals),
-                   *(("rejected", "Automatic reply, such as an out-of-office note or a bounce. Kept, but not processed.") if auto_reply else ("pending", None))], c)
+                   *(("rejected", AUTOMATIC) if auto_reply else ("pending", None))], c)
         if not row:
             return None
         for f in mail["files"]:
@@ -115,32 +164,39 @@ def store(*, provider_id: str, source: str, from_addr: str, files: list[tuple[st
 REF = re.compile(r"\bTCF-\d{4,}\b", re.I)
 
 
-def find_thread(mail: dict) -> dict | None:
-    """The submission a message is about. A reference in the subject always counts, so one used by a stranger is noticed and held.
-    In the message itself it counts only if it is the only one and the same broker wrote it: people mention other files too."""
-    in_subject = REF.search(mail["subject"] or "")
-    if in_subject:
-        return one("select * from submissions where ref=%s", [in_subject[0].upper()])
+def named(mail: dict) -> list[dict]:
+    """The submissions a message is about. A reference in the subject always counts, so one used by a stranger is noticed and held.
+    In the message it counts only if the sender typed it, it is the only one, and the same broker wrote it: people mention other files too,
+    and an old reference in the quoted text below a message says nothing about what is new."""
+    refs = {x.upper() for x in REF.findall(mail["subject"] or "")}
+    if refs:
+        return q("select * from submissions where ref = any(%s) order by id", [list(refs)])
     if mail["source"] == "upload":  # a colleague starting a new submission may mention another one in the note
-        return None
-    refs = {x.upper() for x in REF.findall(mail["body"] or phishing.html_to_text(mail["html"] or ""))}
-    found = one("select * from submissions where ref=%s", [refs.pop()]) if len(refs) == 1 else None
-    return found if found and phishing.same_sender(found["broker_email"], mail["from_addr"]) else None
+        return []
+    refs = {x.upper() for x in REF.findall(replies.typed(mail))}
+    found = q("select * from submissions where ref = any(%s)", [list(refs)]) if len(refs) == 1 else []
+    return [s for s in found if phishing.same_sender(s["broker_email"], mail["from_addr"])]
 
 
 MACHINE = re.compile(r"(mailer-daemon|postmaster|no-?reply|do-?not-?reply)@", re.I)  # nobody reads these, so no receipt goes there
 BOUNCE = re.compile(r"(mailer-daemon|postmaster)@", re.I)
 
 
+AUTOMATIC = "Automatic reply, such as an out-of-office note or a bounce. Kept, but not processed."
+
+
 def is_auto_reply(headers: dict, from_addr: str, subject: str, files: list) -> bool:
-    """An out-of-office note or a bounce. Without this, a broker's auto-reply to our receipt would count as their answer."""
-    if files:
+    """An out-of-office note or a bounce. Without this, a broker's auto-reply to our receipt would count as their answer.
+    It is only set aside: a person can still send it through the checks."""
+    if BOUNCE.match(from_addr):  # a bounce brings our own message back as an attachment
+        return True
+    if any(not (docs.sniff(b, n).startswith("image/") and len(b) <= 100_000) for n, b in files):  # small pictures are the logos of a signature
         return False
     how = str(headers.get("auto-submitted", "")).lower()
-    if how.startswith("auto-replied") or any(h in headers for h in ("x-autoreply", "x-autorespond")) or BOUNCE.match(from_addr):
+    if how.startswith("auto-replied") or any(h in headers for h in ("x-autoreply", "x-autorespond")):
         return True
-    # Outlook marks an out-of-office note "auto-generated", but so does a broker's system sending us new business. The subject tells them apart.
-    return how.startswith("auto-") and bool(REF.search(subject) or re.match(r"\s*(automatic reply|auto(matic)?[- ]?(reply|response)|out of (the )?office)\b", subject, re.I))
+    # Outlook marks an out-of-office note "auto-generated", but so does a broker's system sending us new business or an answer. The subject tells them apart.
+    return how.startswith("auto-") and bool(re.match(r"\s*(automatic reply|auto(matic)?[- ]?(reply|response)|out of (the )?office)\b", subject, re.I))
 
 
 def send_receipt(sid: int):
@@ -192,6 +248,8 @@ def send(to: str, subject: str, body: str, reply_to_message: str = "", automatic
     """Send a message to a broker. Reports plainly when nothing really left the building."""
     if to.endswith(".example"):
         return {"sent": False, "note": "Recorded only. This is a sample broker with a made-up address."}
+    if os.environ.get("VERCEL_ENV") == "preview":  # a preview shares the live data, so it could write to real brokers
+        return {"sent": False, "note": "Recorded only. This was done in a preview, and previews never send email."}
     if not key():
         return {"sent": False, "note": "Recorded only. No email service is connected."}
     msg: dict[str, Any] = {"from": os.environ.get("MAIL_FROM") or "Tarnfield Submissions <onboarding@resend.dev>", "to": [to], "subject": subject, "text": body}

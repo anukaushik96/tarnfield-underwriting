@@ -14,7 +14,7 @@
 
 There is no background worker. Every open page calls `/api/tick`, and each call does at most one piece of work: screen one email, or move one submission through one stage (`read`, `analyse`, `review`). A file that matches another broker's open submission stops at `hold` after reading, and goes on to `analyse` only when a person keeps it or the match no longer applies. At most two pieces of work run at once. A lease on each row stops two calls taking the same one. The optional Resend webhook (`/api/inbound`) reads mail when nobody is signed in.
 
-A step that fails is retried. After the allowed attempts, the file goes to a person marked unfinished (or the email is held).
+A step that fails is retried. After the allowed attempts, the file goes to a person marked unfinished (or the email is held). An email is approved in the same database transaction that saves its submission, so it cannot be lost in between. If more files arrive while an agent works, that step is not saved and the new round is read from the start. An email that the email service cannot hand over does not stop the others; after 30 minutes it is held with what is known.
 
 ## Agents
 
