@@ -19,14 +19,22 @@
     <div><dt>Received</dt><dd>{{ s.received_at|ago }}{% if s.round > 1 %}, round {{ s.round }}{% endif %}</dd></div>
     {% if s.need_by %}<div><dt>Needed by</dt><dd>{{ s.need_by }}</dd></div>{% endif %}
     {% if s.effective %}<div><dt>Cover starts</dt><dd>{{ s.effective }}</dd></div>{% endif %}
-    {% if can.assistant %}<div><dt>Working on it</dt><dd>{{ 'Nobody yet' if not s.claimed_by else 'You' if s.claimed_by == user.id else who[s.claimed_by] }} <form method="post" action="/s/{{ s.ref }}/claim" class="inline"><input type="hidden" name="seen" value="{{ s.claimed_by or '' }}"><button class="quiet" name="do" value="{{ 'release' if s.claimed_by == user.id else 'claim' }}">{{ 'Claim' if not s.claimed_by else 'Release' if s.claimed_by == user.id else 'Take over' }}</button></form></dd></div>{% endif %}
+    {% if s.claimed_by and s.status in ('preparing', 'assistant', 'waiting_broker') %}<div><dt>Who has it</dt><dd>{{ 'You' if s.claimed_by == user.id else who[s.claimed_by] }}{% if s.claimed_by != user.id and active %}, active {{ active|ago }}{% endif %}</dd></div>{% endif %}
     {% if business %}<div><dt>Business history</dt><dd><a href="/business/{{ business.id }}">Everything under this tax ID</a></dd></div>{% endif %}
     {% if s.policy_sync and not s.policy_sync.ok %}<div><dt>Policy system</dt><dd><span class="warn">Not updated</span> <form method="post" action="/s/{{ s.ref }}/policy" class="inline"><button class="quiet">Send again</button></form></dd></div>{% endif %}
   </dl>
-  {% if can.assistant and s.claimed_by and s.claimed_by != user.id %}<p class="notice"><b>{{ who[s.claimed_by] }} is working on this file.</b> Check with them before you change anything, or take it over.</p>{% endif %}
 </header>
 
-{% if next %}
+{% if can.assign %}
+<section class="next" aria-label="Who has this case">
+  <p><b>{{ who[s.claimed_by] ~ ' has this case' if s.claimed_by else 'Nobody has this case yet' }}</b><small>{{ ('Last active on it ' ~ (active|ago) if active else 'They have not worked on it yet') ~ '. Move it if they are away, or if it was taken by mistake.' if s.claimed_by else 'An assistant can take it, or you can give it to one.' }}</small></p>
+  <form method="post" action="/s/{{ s.ref }}/reassign">
+    <label>Give it to<select name="to" required><option value="" disabled selected>Choose</option>{% for a in assistants if a.id != s.claimed_by %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}{% if s.claimed_by %}<option value="nobody">Nobody: back to the shared list</option>{% endif %}</select></label>
+    <label>Why? This is kept in the record.<input name="note" required minlength="10" placeholder="For example: Maya is on leave until Monday"></label>
+    <button class="primary">Move the case</button></form>
+</section>
+{% endif %}
+{% if next and not (can.assign and s.stage == 'done') %}
 <section class="next{% if next.main in ('choose', 'decide') %} choosing{% endif %}" id="next" aria-label="Next action">
   <p><b>{{ next.text }}</b><small>{{ next.why }}</small></p>
   {% for m in waiting %}<p class="notice waiting"><b>The broker sent another email about this business on {{ m.received_on.strftime('%-d %b %Y') }}{% if m.files %}, with {{ m.files }}{% endif %}.</b> It is not part of this file yet. If you need it, choose Return and the assistant can add it.</p>{% endfor %}
@@ -40,6 +48,7 @@
     <button class="primary">Keep the chosen {{ 'broker' if r.other_broker else 'file' }}, close the other{{ ' file' if r.other_broker }}</button>
     <p class="hint">The closed file stays on record and can be opened again.{% if r.other_broker %} Neither broker is told about the other.{% endif %}</p>
   </form>{% endfor %}{% endif %}
+  {% if can.take %}<form method="post" action="/s/{{ s.ref }}/take"><button class="primary">Take this case</button></form>{% endif %}
   {% if can.choose and next.main != 'decide' %}<div class="acts">
   {% for k, label in next.actions if not (k == 'decide' and next.main == 'decide') %}<button type="button" data-open="{{ k }}" aria-expanded="false" aria-controls="do-{{ k }}"{% if next.main == k %} class="primary"{% elif next.main == 'choose' %} class="quiet"{% endif %}>{{ label }}</button>{% endfor %}
   </div>{% endif %}

@@ -172,28 +172,34 @@ def test_reviewer_challenge_makes_the_analyst_revise(world):
     assert one("select 1 from findings where submission_id=%s and source='reviewer'", [sid])
 
 
-def test_assistants_see_who_is_working_on_a_file(world):
+def test_a_case_stays_with_the_assistant_who_took_it(world):
     load("08-large-explained-loss")
-    s, maya = sub("08-large-explained-loss"), person("Maya")
+    s, maya, sam, tom = sub("08-large-explained-loss"), person("Maya"), person("Sam"), person("Tom")
     if not one("select 1 from users where email='nina@tarnfield.example'"):  # people outlive a demo reset
-        actions.add_user(person("Sam"), "Nina Patel", "Underwriting assistant", "nina@tarnfield.example", "assistant", "long-enough-password")
+        actions.add_user(sam, "Nina Patel", "Underwriting assistant", "nina@tarnfield.example", "assistant", "long-enough-password")
     nina = must("select * from users where email='nina@tarnfield.example'")
     holder = lambda: must("select claimed_by from submissions where id=%s", [s["id"]])["claimed_by"]
-    actions.claim(maya, s["ref"], None, True)
-    with pytest.raises(NotAllowed, match="just changed"):  # Nina's page still showed nobody
-        actions.claim(nina, s["ref"], None, True)
-    with pytest.raises(NotAllowed):
-        actions.claim(nina, s["ref"], None, False)
-    with pytest.raises(NotAllowed):
-        actions.claim(person("Tom"), s["ref"], maya["id"], True)
-    assert holder() == maya["id"]
-    actions.claim(nina, s["ref"], maya["id"], True)
-    actions.claim(nina, s["ref"], nina["id"], False)
+    actions.take(maya, s["ref"])
+    for blocked in (lambda: actions.take(nina, s["ref"]), lambda: actions.hand_over(nina, s["ref"], tom["id"], ""), lambda: actions.correct(nina, s["ref"], "revenue", "1", "From the form"),
+                    lambda: actions.add_files(nina, s["ref"], [], "A note for the file"), lambda: actions.ask_broker(nina, s["ref"], "Hello", "Please send the loss runs again.")):
+        with pytest.raises(NotAllowed, match="Maya Okafor has this case"):
+            blocked()
+    with pytest.raises(NotAllowed):  # only the super user moves a case
+        actions.reassign(nina, s["ref"], nina["id"], "I would like to have it")
+    for wrong in (tom["id"], maya["id"], 10**6):
+        with pytest.raises(NotAllowed):
+            actions.reassign(sam, s["ref"], wrong, "Maya is on leave today")
+    actions.reassign(sam, s["ref"], nina["id"], "Maya is on leave today")
+    assert holder() == nina["id"]
+    with pytest.raises(NotAllowed, match="Nina Patel has this case"):
+        actions.hand_over(maya, s["ref"], tom["id"], "")
+    actions.reassign(sam, s["ref"], None, "Nina has too many cases")
     assert holder() is None
-    actions.claim(maya, s["ref"], None, True)
-    actions.hand_over(nina, s["ref"], person("Tom")["id"], "")  # a claim informs, it does not block
-    assert holder() is None
-    assert [e["action"] for e in q("select action from audit_events where submission_id=%s and action in ('Claimed','Taken over','Released') order by id", [s["id"]])] == ["Claimed", "Taken over", "Released", "Claimed"]
+    actions.hand_over(maya, s["ref"], tom["id"], "")  # working on a free case takes it
+    actions.decide(tom, s["ref"], "return", "Please confirm the fryer line was removed.")
+    assert holder() == maya["id"]  # it comes back to the same person
+    assert [(e["action"], e["detail"].get("to")) for e in q("select action, detail from audit_events where submission_id=%s and action in ('Took the case','Moved the case') order by id", [s["id"]])] \
+        == [("Took the case", None), ("Moved the case", "Nina Patel"), ("Moved the case", "nobody"), ("Took the case", None)]
 
 
 def test_reviewer_sees_what_our_own_systems_returned(world):
@@ -306,9 +312,13 @@ def test_next_action_is_at_the_top_for_whoever_acts(world):
         assert page.count('id="next"') == 1 and page.index('id="next"') < page.index("What the agents think")
         return page[page.index('id="next"'):page.index("What the agents think")]
 
+    assert "Next: take this case" in top(maya, clean) and "Ask the broker" not in top(maya, clean)
+    for ref in (clean, unclear):
+        maya.post(f"/s/{ref}/take")
     assert "Next: pass it to an underwriter" in top(maya, clean) and f"/s/{clean}/hand-over" in top(maya, clean)
     assert "Next: ask the broker" in top(maya, unclear) and f"/s/{unclear}/ask" in top(maya, unclear)
     assert "An assistant is getting this ready" in top(tom, clean) and "<form" not in top(tom, clean)
+    assert "Maya Okafor has this case" in sam.get(f"/s/{clean}").text and f"/s/{clean}/reassign" in sam.get(f"/s/{clean}").text
     maya.post(f"/s/{clean}/hand-over", data={"underwriter_id": person("Tom")["id"]})
     assert "Next: make your decision" in top(tom, clean) and f"/s/{clean}/decide" in top(tom, clean)
     assert "Tom Reyes is deciding" in top(sam, clean) and "<form" not in top(sam, clean)
@@ -518,6 +528,7 @@ def test_choosing_through_the_browser(world):
     first, second, word = sub("01-clean-manufacturer"), sub("07-duplicate"), sub("13-word-and-shared-link")
     c = signed_in("Maya")
     assert "Cover starts" in c.get("/work").text
+    c.post(f"/s/{first['ref']}/take"), c.post(f"/s/{word['ref']}/take")
     page = c.get(f"/s/{first['ref']}").text
     assert "Keep the chosen broker, close the other file" in page and 'data-open="pass"' not in page and 'data-open="files"' not in page
     r = c.post(f"/s/{first['ref']}/choose", data={"other": second["ref"], "keep": first["ref"], "note": "Signed letter names Harbor & Pine"})
@@ -586,6 +597,7 @@ def test_a_duplicate_is_read_but_not_analysed_until_a_person_chooses(world):
         with pytest.raises(NotAllowed):
             refused()
     c = signed_in("Maya")
+    c.post(f"/s/{second['ref']}/take")
     assert "The agents analyse this file only if you keep it" in c.get(f"/s/{second['ref']}").text and c.get("/work").text.count("Choose a broker first") == 2  # both are paused
     assert "Paused: an assistant must choose" in signed_in("Sam").get(f"/s/{second['ref']}").text
     assert "Waiting for a choice of broker" in signed_in("Sam").get("/admin/quality").text
@@ -608,6 +620,7 @@ def test_a_held_duplicate_is_analysed_once_an_underwriter_has_the_other(world):
     run_all()
     now = sub("07-duplicate")
     assert (now["stage"], now["status"]) == ("done", "assistant") and open_points(second["id"])
+    actions.take(maya, second["ref"])
     assert "Next: pass it to the underwriter" in signed_in("Maya").get(f"/s/{second['ref']}").text  # not hers to choose any more
     assert "Decide something else" in signed_in("Tom").get(f"/s/{first['ref']}").text
     assert "Keep the chosen broker" in signed_in("Tom").get(f"/s/{first['ref']}").text

@@ -222,7 +222,7 @@ def signout(request: Request):
 
 # --- queues ------------------------------------------------------------------------------------------------------------
 
-QUEUE = """select s.*, (s.received_at at time zone 'America/New_York')::date received_on, s.effective - (now() at time zone 'America/New_York')::date starts_in, u.name owner, h.name claimer, r.outcome recommended, r.summary,
+QUEUE = """select s.*, (s.received_at at time zone 'America/New_York')::date received_on, s.effective - (now() at time zone 'America/New_York')::date starts_in, u.name owner, h.name claimer, (select max(at) from audit_events a where a.submission_id=s.id and a.user_id=s.claimed_by) claimer_active, r.outcome recommended, r.summary,
     (select count(*) from findings f where f.submission_id=s.id and f.round=s.round and f.severity='stop' and f.resolved_at is null) stops,
     (select count(*) from findings f where f.submission_id=s.id and f.round=s.round and f.severity='check' and f.resolved_at is null) checks,
     exists (select 1 from findings f where f.submission_id=s.id and f.round=s.round and f.source='rule' and f.kind='duplicate' and starts_with(f.title, 'Same business as') and f.resolved_at is null) must_choose,
@@ -261,7 +261,10 @@ def work(request: Request, user: Person):
     def group(key: str, where: str, params: list = [], **kw) -> dict:
         return queue(request, key, where, params, **kw)
     if user["role"] == "assistant":
-        groups = [("Ready for you", "Most urgent first.", group("ready", "s.status='assistant'")),
+        mine = group("mine", "s.status='assistant' and s.claimed_by=%s", [user["id"]])
+        groups = [("Your cases", "You took these. They stay with you until you pass them on.", mine)] if mine["total"] else []
+        groups += [("Ready for you", "Nobody has these yet. Most urgent first.", group("ready", "s.status='assistant' and s.claimed_by is null")),
+                  ("With other assistants", "", group("theirs", "s.status='assistant' and s.claimed_by<>%s", [user["id"]])),
                   ("Agents are reading", "", group("reading", "s.status='preparing'")),
                   ("Waiting for the broker", "Replies are added automatically.", group("waiting", "s.status='waiting_broker'")),
                   ("Passed on or closed", "", group("done", "s.status in ('underwriter','referred','quoted','declined','closed')", order="s.id desc", size=10))]
@@ -320,11 +323,15 @@ def submission(request: Request, ref: str, user: Person):
     uws = q("select * from users where role='underwriter' and active order by tiv_limit")
     fit = next((u["id"] for u in uws if c["s"]["tiv"] is not None and u["tiv_limit"] >= c["s"]["tiv"]), uws[-1]["id"] if uws else None)
     s = c["s"]
-    can = {"assistant": user["role"] == "assistant" and s["status"] in ("assistant", "waiting_broker"),
+    early = s["status"] in ("assistant", "waiting_broker")
+    can = {"assistant": user["role"] == "assistant" and early and s["claimed_by"] == user["id"],
+           "take": user["role"] == "assistant" and early and not s["claimed_by"],
+           "assign": user["role"] == "super" and (early or s["status"] == "preparing"),
            "decide": (user["role"] == "underwriter" and s["status"] == "underwriter" and s["owner_id"] == user["id"]) or (user["role"] == "authority" and s["status"] == "referred")}
     can["choose"] = can["assistant"] or can["decide"]
     over = user["role"] == "underwriter" and user["tiv_limit"] is not None and (s["tiv"] is None or s["tiv"] > user["tiv_limit"])
-    extra = {"business": one("select * from businesses where id=%s", [s["business_id"]]), "maybe": history.maybe(s["id"])}
+    active = must("select max(at) at from audit_events where submission_id=%s and user_id=%s", [s["id"], s["claimed_by"]])["at"]
+    extra = {"assistants": q("select id,name from users where role='assistant' and active order by name") if can["assign"] else [], "active": active, "business": one("select * from businesses where id=%s", [s["business_id"]]), "maybe": history.maybe(s["id"])}
     same, links = same_business(c), pipeline.unopened_links(s["id"])
     stops = [f for f in c["findings"] if f["severity"] == "stop" and not f["resolved_at"]]
     draft = next((r for r in reversed(c["requests"]) if r["status"] == "draft"), None)
@@ -382,6 +389,10 @@ def next_step(user: dict, c: dict, can: dict, over: bool, same: list, links: lis
         else:
             text, why, main = "Next: pass it to an underwriter", f"{suggest} An underwriter decides.", "pass"
         return {"text": text, "why": why, "main": main, "actions": actions_, "pair": pair, "two": two}
+    if can["take"]:
+        return {"text": "Next: take this case", "why": "It stays with you, and your colleagues can see that you have it.", "main": "take", "actions": []}
+    if user["role"] == "assistant" and s["claimed_by"] and s["status"] in ("assistant", "waiting_broker"):
+        return {"text": f"{c['who'][s['claimed_by']]} has this case", "why": "You can read it. If they are away, the platform administrator can move it to you.", "main": None, "actions": []}
     wait = {"assistant": "An assistant is getting this ready", "waiting_broker": "Waiting for the broker's reply", "underwriter": f"{s['owner']} is deciding", "referred": "A higher authority is deciding"}.get(s["status"])
     if wait and s["stage"] == "hold" and s["status"] == "assistant":
         return {"text": "Paused: an assistant must choose between two brokers", "why": "Both sent this business. The agents analyse only the one that is kept.", "main": None, "actions": []}
@@ -417,9 +428,17 @@ def record_json(ref: str, user: Person):
 
 
 
-@app.post("/s/{ref}/claim")
-def do_claim(ref: str, user: Person, do: Text, seen: Text = ""):
-    actions.claim(user, ref, int(seen) if seen.isdigit() else None, do == "claim")
+@app.post("/s/{ref}/take")
+def do_take(request: Request, ref: str, user: Person):
+    actions.take(user, ref)
+    flash(request, f"{ref} is yours now.")
+    return go(f"/s/{ref}")
+
+
+@app.post("/s/{ref}/reassign")
+def do_reassign(request: Request, ref: str, user: Person, to: Text = "", note: Text = ""):
+    actions.reassign(user, ref, int(to) if to.isdigit() else None, note)
+    flash(request, f"{ref} was moved.")
     return go(f"/s/{ref}")
 
 
