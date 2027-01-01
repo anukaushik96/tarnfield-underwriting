@@ -80,7 +80,7 @@ def fetch(email_id: str, c: httpx.Client | None = None) -> bool:
     to = m.get("to") or ""
     return store(provider_id=f"resend:{email_id}", source="email", from_name=name or parseaddr(str(headers.get("from", "")))[0], from_addr=addr,
                  to_addr=", ".join(to) if isinstance(to, list) else to, reply_to=parseaddr(reply or "")[1], subject=m.get("subject") or "",
-                 body=m.get("text") or "", html=m.get("html") or "", message_id=m.get("message_id") or "", auth=auth, files=files, received_at=m.get("created_at"), auto_reply=is_auto_reply(headers, addr, files)) is not None
+                 body=m.get("text") or "", html=m.get("html") or "", message_id=m.get("message_id") or "", auth=auth, files=files, received_at=m.get("created_at"), auto_reply=is_auto_reply(headers, addr, m.get("subject") or "", files)) is not None
 
 
 def _auth_from_header(h: str) -> dict:
@@ -121,19 +121,26 @@ def find_thread(mail: dict) -> dict | None:
     in_subject = REF.search(mail["subject"] or "")
     if in_subject:
         return one("select * from submissions where ref=%s", [in_subject[0].upper()])
+    if mail["source"] == "upload":  # a colleague starting a new submission may mention another one in the note
+        return None
     refs = {x.upper() for x in REF.findall(mail["body"] or phishing.html_to_text(mail["html"] or ""))}
     found = one("select * from submissions where ref=%s", [refs.pop()]) if len(refs) == 1 else None
     return found if found and phishing.same_sender(found["broker_email"], mail["from_addr"]) else None
 
 
-def is_auto_reply(headers: dict, from_addr: str, files: list) -> bool:
+MACHINE = re.compile(r"(mailer-daemon|postmaster|no-?reply|do-?not-?reply)@", re.I)  # nobody reads these, so no receipt goes there
+BOUNCE = re.compile(r"(mailer-daemon|postmaster)@", re.I)
+
+
+def is_auto_reply(headers: dict, from_addr: str, subject: str, files: list) -> bool:
     """An out-of-office note or a bounce. Without this, a broker's auto-reply to our receipt would count as their answer."""
     if files:
         return False
-    return str(headers.get("auto-submitted", "")).lower().startswith("auto-replied") or any(h in headers for h in ("x-autoreply", "x-autorespond")) or bool(MACHINE.match(from_addr))
-
-
-MACHINE = re.compile(r"(mailer-daemon|postmaster|no-?reply|do-?not-?reply)@", re.I)
+    how = str(headers.get("auto-submitted", "")).lower()
+    if how.startswith("auto-replied") or any(h in headers for h in ("x-autoreply", "x-autorespond")) or BOUNCE.match(from_addr):
+        return True
+    # Outlook marks an out-of-office note "auto-generated", but so does a broker's system sending us new business. The subject tells them apart.
+    return how.startswith("auto-") and bool(REF.search(subject) or re.match(r"\s*(automatic reply|auto(matic)?[- ]?(reply|response)|out of (the )?office)\b", subject, re.I))
 
 
 def send_receipt(sid: int):

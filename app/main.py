@@ -546,7 +546,8 @@ def file(doc_id: int, user: Person):
 @app.get("/held")
 def held(request: Request, user: Annotated[dict, role("assistant", "super")]):
     return page(request, "held.html", user, mails=q("select * from emails where verdict='held' order by id desc"), waiting=q("select id,from_name,from_addr,subject,received_at from emails where verdict='pending' order by id"),
-                done=q("select e.*, u.name reviewer from emails e join users u on u.id=e.reviewed_by where verdict in ('released','rejected') order by reviewed_at desc limit 15"))
+                done=q("select e.*, u.name reviewer from emails e join users u on u.id=e.reviewed_by where verdict in ('released','rejected') order by reviewed_at desc limit 15"),
+                automatic=q("select * from emails where verdict='rejected' and reviewed_by is null and reviewed_reason like 'Automatic reply%%' order by id desc limit 15", []))
 
 
 @app.get("/held/{email_id}")

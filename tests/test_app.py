@@ -610,15 +610,40 @@ def test_no_receipt_for_uploads_and_auto_replies_do_not_reopen_a_file(world, mon
     mail_in("a", "New submission")
     run_all()
     ref = must("select ref from submissions order by id desc limit 1")["ref"]
-    assert inbox.is_auto_reply({"auto-submitted": "auto-replied"}, "rae@gmail.com", []) and inbox.is_auto_reply({}, "MAILER-DAEMON@gmail.com", [])
-    assert not inbox.is_auto_reply({"auto-submitted": "auto-generated"}, "rae@gmail.com", []) and not inbox.is_auto_reply({"auto-submitted": "auto-replied"}, "rae@gmail.com", [("a.pdf", pdf)])
+    auto, generated, files = {"auto-submitted": "auto-replied"}, {"auto-submitted": "auto-generated"}, [("a.pdf", pdf)]
+    for headers, sender, subject, attached, expected in (
+            (auto, "rae@gmail.com", "Away", [], True), (generated, "rae@gmail.com", f"Automatic reply: [{ref}] We have received", [], True), (generated, "rae@gmail.com", "Out of office", [], True),
+            ({}, "MAILER-DAEMON@gmail.com", "Undelivered", [], True), (generated, "portal@broker.com", "New submission, files at this link", [], False),
+            ({}, "noreply@broker.com", "New submission, files at this link", [], False), (auto, "rae@gmail.com", "Away", files, False), ({}, "rae@gmail.com", "Automatic reply systems Ltd", [], False)):
+        assert inbox.is_auto_reply(headers, sender, subject, attached) is expected, subject
     mail_in("ooo", f"Out of office: [{ref}]", files=[], auto_reply=True)
     run_all()
     assert must("select round from submissions where ref=%s", [ref])["round"] == 1 and must("select verdict from emails where provider_id='resend:ooo'")["verdict"] == "rejected" and len(sent) == 1
+    assert "automatic reply set aside" in signed_in("Maya").get("/held").text
+    assert signed_in("Maya").get(f"/held/{must("select id from emails where provider_id='resend:ooo'")['id']}").status_code == 200
 
 
 def test_a_receipt_that_fails_does_not_stop_the_submission(world, monkeypatch):
     monkeypatch.setattr(inbox, "send", lambda *a, **kw: 1 / 0)
     mail_in("a", "New submission")
     run_all()
-    assert must("select stage from submissions")["stage"] == "done"
+    assert must("select stage from submissions")["stage"] == "done" and "something went wrong" in must("select receipt from submissions")["receipt"]["note"]
+
+
+def test_mentioning_an_earlier_file_does_not_mix_two_businesses(world, monkeypatch):
+    monkeypatch.setattr(inbox, "send", lambda *a, **kw: {"sent": True, "note": "Emailed."})
+    other = (inbox.SAMPLES / "04-excluded-operations/application.pdf").read_bytes()
+    runs = (inbox.SAMPLES / "01-clean-manufacturer/loss_runs.pdf").read_bytes()
+    mail_in("a", "New submission")
+    run_all()
+    ref = must("select ref from submissions")["ref"]
+    mail_in("b", "Another client", f"They are a sister company of {ref}.", files=[("application.pdf", other)])
+    run_all()
+    assert must("select count(*) n, max(round) r from submissions") == {"n": 2, "r": 1}
+    for provider, name, file in (("c", "loss_runs.pdf", runs), ("d", "application.pdf", (inbox.SAMPLES / "01-clean-manufacturer/application.pdf").read_bytes())):
+        mail_in(provider, "More for you", f"For {ref}", files=[(name, file)])  # the same business, a corrected form included
+        run_all()
+    assert must("select round from submissions where ref=%s", [ref])["round"] == 3
+    inbox.store(provider_id="upload:n", source="upload", from_name="Rae", from_addr="rae@gmail.com", subject="By hand", body=f"See also {ref}", files=[("loss_runs.pdf", runs)], actor=person("Maya"))
+    run_all()
+    assert must("select count(*) n from submissions")["n"] == 3

@@ -157,12 +157,26 @@ def _hold(email_id: int, opinion: dict | None, extra: dict | None = None):
     audit("System" if extra or not opinion else "Security agent", "Email held", email=email_id, detail={"reasons": reasons})
 
 
+def _starts_new_business(m: dict, parsed: list, insured: str) -> bool:
+    """Does this only mention an earlier submission while bringing in another business? Two businesses must never share a file.
+    A reference in the subject is taken at its word. One in the message is not, if an application for some other name is attached."""
+    if inbox.REF.search(m["subject"] or ""):
+        return False
+    def plain(x):
+        return " ".join("".join(ch if ch.isalnum() else " " for ch in x.lower()).split())
+    for f, p in parsed:
+        text = plain(" ".join(pg["text"] for pg in p["pages"][:3]))
+        if ("application" in text or "application" in f["filename"].lower()) and plain(insured) not in text:
+            return True
+    return False
+
+
 def accept(email_id: int, actor: Any = "System"):
     """An email that passed (or that a person released) becomes a submission, or joins the one it answers."""
     m = inbox.load(email_id)
     parsed = [(f, docs.parse(f["content"], f["mime"])) for f in m["files"]]
     thread = inbox.find_thread(m)
-    joins = thread and phishing.same_sender(thread["broker_email"], m["from_addr"]) and thread["status"] not in ("quoted", "declined", "closed")
+    joins = thread and phishing.same_sender(thread["broker_email"], m["from_addr"]) and thread["status"] not in ("quoted", "declined", "closed") and not _starts_new_business(m, parsed, thread["insured"])
     guide = must("select max(version) v from guide_versions")["v"]
     with tx() as c:
         if thread and joins:
@@ -184,6 +198,7 @@ def accept(email_id: int, actor: Any = "System"):
         try:
             inbox.send_receipt(sid)
         except Exception as e:  # a receipt must never stop a submission
+            q("update submissions set receipt=receipt || %s where id=%s", [Jsonb({"note": "Not sent: something went wrong while sending it."}), sid])
             audit("System", "Reference could not be sent", submission=sid, detail={"why": type(e).__name__})
     return sid
 
