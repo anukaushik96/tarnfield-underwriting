@@ -1,8 +1,11 @@
 """The whole journey, on real files and a real database. Only Gemini is scripted."""
+import re
+
 import psycopg
 import pytest
 from conftest import person, run_all
 from fastapi.testclient import TestClient
+from psycopg.types.json import Jsonb
 
 from app import actions, agents, inbox, pipeline
 from app.actions import NotAllowed
@@ -200,6 +203,56 @@ def test_a_case_stays_with_the_assistant_who_took_it(world):
     assert holder() == maya["id"]  # it comes back to the same person
     assert [(e["action"], e["detail"].get("to")) for e in q("select action, detail from audit_events where submission_id=%s and action in ('Took the case','Moved the case') order by id", [s["id"]])] \
         == [("Took the case", None), ("Moved the case", "Nina Patel"), ("Moved the case", "nobody"), ("Took the case", None)]
+
+
+def test_two_people_at_the_same_moment_never_both_get_a_case(world):
+    from concurrent.futures import ThreadPoolExecutor
+    load("08-large-explained-loss")
+    s, sam = sub("08-large-explained-loss"), person("Sam")
+    people = [person("Maya")]
+    for n in range(4):
+        if not one("select 1 from users where email=%s", [f"rush{n}@tarnfield.example"]):
+            actions.add_user(sam, f"Rush {n}", "Underwriting assistant", f"rush{n}@tarnfield.example", "assistant", "long-enough-password")
+        people.append(must("select * from users where email=%s", [f"rush{n}@tarnfield.example"]))
+
+    def grab(p):
+        try:
+            actions.take(p, s["ref"])
+            return p["id"]
+        except NotAllowed:
+            return None
+    for _ in range(15):
+        q("update submissions set claimed_by=null where id=%s", [s["id"]])
+        with ThreadPoolExecutor(5) as pool:
+            got = [x for x in pool.map(grab, people) if x]
+        assert got == [must("select claimed_by from submissions where id=%s", [s["id"]])["claimed_by"]]
+    q("update users set active=false where email like 'rush%%'")
+    assert must("select count(*) n from audit_events where submission_id=%s and action='Took the case'", [s["id"]])["n"] == 15
+
+
+def test_a_case_someone_has_shows_colleagues_no_buttons(world):
+    load("08-large-explained-loss", "13-word-and-shared-link")
+    s, sam = sub("13-word-and-shared-link"), signed_in("Sam")
+    q("update submissions set receipt=%s, broker_email='someone@gmail.com', business_id=null, business_link=null where id=%s", [Jsonb({"sent": False, "subject": "Receipt", "body": "x", "note": "Not sent", "tries": 9, "retry": False}), s["id"]])
+    q("update extracted_values set value=null, check_result='missing' where submission_id=%s and field='tax_id'", [s["id"]])
+    maya = signed_in("Maya")
+    forms = lambda c: set(re.findall(rf'action="/s/{s["ref"]}/([a-z-]+)"', c.get(f"/s/{s['ref']}").text))
+    assert forms(maya) == {"take"} and forms(sam) == {"reassign"}
+    assert maya.post(f"/s/{s['ref']}/take").status_code == 303
+    assert {"ask", "hand-over", "files", "correct", "settle", "business", "reference"} <= forms(maya) and "take" not in forms(maya)
+    nina = one("select id from users where email='nina@tarnfield.example'") or {"id": actions.add_user(person("Sam"), "Nina Patel", "Underwriting assistant", "nina@tarnfield.example", "assistant", "long-enough-password")}
+    for bad in ("", "x", "99999999999999999999", "\u00b2", str(person("Tom")["id"])):
+        sam.post(f"/s/{s['ref']}/reassign", data={"to": bad, "note": "Maya is on leave today"})
+        assert must("select claimed_by from submissions where id=%s", [s["id"]])["claimed_by"] == person("Maya")["id"], bad
+    sam.post(f"/s/{s['ref']}/reassign", data={"to": str(nina["id"]), "note": "Maya is on leave today"})
+    assert forms(maya) == set() and "With assistant, Nina Patel" in maya.get(f"/s/{s['ref']}").text
+    for path, data in (("ask", {"subject": "Hi", "body": "Please send the loss runs."}), ("hand-over", {"underwriter_id": person("Tom")["id"], "note": "Please decide this one"}), ("correct", {"field": "revenue", "value": "5", "note": "On the form"}),
+                       ("rerun", {}), ("reference", {}), ("take", {}), ("reassign", {"to": "nobody", "note": "Giving it back now"})):
+        maya.post(f"/s/{s['ref']}/{path}", data=data)
+    now = must("select * from submissions where id=%s", [s["id"]])
+    assert (now["status"], now["stage"], now["claimed_by"], now["round"]) == (s["status"], s["stage"], nina["id"], s["round"])
+    titles = re.findall(r"<h2>([^<]+?) <span", maya.get("/work").text)
+    assert "With other assistants" in titles and "Your cases" not in titles
 
 
 def test_reviewer_sees_what_our_own_systems_returned(world):

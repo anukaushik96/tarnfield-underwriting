@@ -24,7 +24,7 @@ Sign in as **Maya Okafor**. Screen: Work.
 
 Open **Coppergate Properties** and press **Take this case**.
 
-> Nine assistants share this list, so Maya takes the case first. It stays with her, and nobody else can work on it.
+> Several assistants share this list, so Maya takes the case first. It stays with her, and nobody else can work on it.
 
 Select one of the sources.
 

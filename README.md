@@ -191,7 +191,7 @@ Please challenge these. They are the decisions I would confirm with the client f
 29. Pictures inside a Word file are counted but not read. If a Word file is only a scan, the app asks for the original.
 30. Requests for cover starting within 90 days of each other count as the same request. Files whose cover starts within 14 days are marked in the work list. Both numbers are mine.
 31. The work list is ordered by the date the broker needs an answer, or by the cover start if they gave no date. Long lists show 25 rows at a time, or fewer for finished work, with the full count on top.
-32. Tarnfield has nine assistants, and they share one list. An assistant takes a case by hand, and it stays with them, so the person it is assigned to is always the person who did the work. I chose this over assigning cases automatically, because those get stuck when someone is on leave. It costs one click for each case. If someone is away, the super user moves the case and writes why. In real use a team lead would do that.
+32. **Several assistants share one list, and each takes a case by hand.** Why not assign cases automatically? In teams I have worked with, those cases got stuck with people on leave, and when a colleague helped out, the person who closed a case was not the one it was assigned to, which is a problem for audit. Taking a case costs one click, and the record always matches who did the work. If someone is away, the super user moves the case and says why. In real use a team lead would do that.
 
 **About business history and types of business**
 

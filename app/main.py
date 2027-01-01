@@ -434,7 +434,9 @@ def do_take(request: Request, ref: str, user: Person):
 
 @app.post("/s/{ref}/reassign")
 def do_reassign(request: Request, ref: str, user: Person, to: Text = "", note: Text = ""):
-    actions.reassign(user, ref, int(to) if to.isdigit() else None, note)
+    if to != "nobody" and not re.fullmatch(r"[0-9]{1,9}", to):
+        raise NotAllowed("Choose an assistant.")
+    actions.reassign(user, ref, None if to == "nobody" else int(to), note)
     flash(request, f"{ref} was moved.")
     return go(f"/s/{ref}")
 

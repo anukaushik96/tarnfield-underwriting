@@ -85,7 +85,7 @@ def take(user: dict, ref: str):
 
 def _mine(user: dict, s: dict):
     """Only the assistant who has a case may work on it. Working on a free one takes it, so that no step is ever done by someone it is not assigned to."""
-    if user["role"] != "assistant" or s["claimed_by"] == user["id"]:
+    if user["role"] != "assistant" or s["claimed_by"] == user["id"] or s["status"] not in ("assistant", "waiting_broker"):
         return
     with tx() as c:
         if one("update submissions set claimed_by=%s where id=%s and claimed_by is null returning id", [user["id"], s["id"]], c):
@@ -241,6 +241,7 @@ def send_reference(user: dict, ref: str) -> dict:
     """The automatic email with the reference did not go out, and a person tries again."""
     need(user, "assistant")
     s = _case(ref)
+    _mine(user, s)
     if not s["receipt"] or s["receipt"]["sent"]:
         raise NotAllowed("There is no unsent reference email here.")
     if inbox.is_preview():
