@@ -218,7 +218,7 @@ def signout(request: Request):
 
 # --- queues ------------------------------------------------------------------------------------------------------------
 
-QUEUE = """select s.*, s.effective - current_date starts_in, u.name owner, r.outcome recommended, r.summary,
+QUEUE = """select s.*, (s.received_at at time zone 'America/New_York')::date received_on, s.effective - (now() at time zone 'America/New_York')::date starts_in, u.name owner, r.outcome recommended, r.summary,
     (select count(*) from findings f where f.submission_id=s.id and f.round=s.round and f.severity='stop' and f.resolved_at is null) stops,
     (select count(*) from findings f where f.submission_id=s.id and f.round=s.round and f.severity='check' and f.resolved_at is null) checks,
     exists (select 1 from findings f where f.submission_id=s.id and f.round=s.round and f.source='rule' and f.kind='duplicate' and starts_with(f.title, 'Same business as') and f.resolved_at is null) must_choose,

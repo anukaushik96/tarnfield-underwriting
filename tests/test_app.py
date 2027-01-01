@@ -234,6 +234,17 @@ def test_pages_open_for_the_right_people(world):
     assert maya.post("/signout", headers={"origin": "https://evil.example"}).status_code == 403
 
 
+def test_work_list_shows_us_dates_and_who_has_a_file_that_stopped_early(world):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    load("01-clean-manufacturer")
+    q("""update submissions set stage='failed', status='underwriter', owner_id=%s, received_at='2026-07-02 03:30+00', effective=%s, broker_name=''""",
+      [person("Tom")["id"], datetime.now(ZoneInfo("America/New_York")).date()])  # 11:30 in the evening of 1 July in New York
+    s, text = must("select * from submissions"), signed_in("Victor").get("/work").text
+    assert "1 Jul 2026" in text and "2 Jul 2026" not in text and ">today</small>" in text
+    assert "<small>Tom Reyes</small>" in text and "Agents stopped early" in text and f'<td class="wrap">{s["broker_email"]}</td>' in text
+
+
 def test_next_action_is_at_the_top_for_whoever_acts(world):
     load("01-clean-manufacturer", "03-values-disagree")
     clean, unclear = sub("01-clean-manufacturer")["ref"], sub("03-values-disagree")["ref"]
