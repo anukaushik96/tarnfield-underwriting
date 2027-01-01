@@ -56,7 +56,7 @@ Sign in as **Elena Marsh** and open Delmont.
 
 ## 6. The record (1 minute)
 
-Sign in as **Victor Hale**. Screens: Records, then Policy system, Insights and Agent tests.
+Sign in as **Victor Hale**. Screens: Records, then Insights, which links to the Policy system and Agent tests.
 
 > For compliance, each decision keeps what the person saw, who decided, why, and what every agent did. The audit trail cannot be edited.
 

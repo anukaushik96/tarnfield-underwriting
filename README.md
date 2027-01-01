@@ -28,7 +28,7 @@ Tarnfield Commercial Insurance, its people, its brokers and every submission her
 4. Two brokers sent **Larkfield Precision Components**, so both files are paused. Open one, compare them side by side and choose which broker to work with. The other file is closed but stays on record.
 5. Open **Marlowe Tile Supply**: the application is a Word file, and the claims history was only shared as a Google Drive link. The agents say so instead of opening the link.
 6. Pass the **Larkfield** file you kept to **Tom Reyes** and **Delmont Cold Storage** to **Elena Marsh**. Sign in as each of them and decide. Delmont's $40.3 million is within Elena's limit, but the guide says cold storage must be referred, so she refers it to **Victor Hale**.
-7. Look at the **Policy system** (a separate page), then **Insights**, **Records** and **Agent tests** as Victor.
+7. As Victor, look at **Records** and **Insights**. Insights links to the **Agent tests** and the **Policy system** stand-in.
 8. Open **Brightwater Millwork**. The name is new, but the tax ID belongs to a business Tarnfield declined in 2024 under another name, and the new loss runs leave out a fire we already know about. **Business history** shows everything in one place.
 9. Open **Copper Lantern Taverns**. Nothing in it is excluded, but the guide refers bars that earn more than 30% from alcohol. **Guide** lists every clause.
 

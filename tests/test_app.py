@@ -499,6 +499,18 @@ def test_complaint_about_the_first_outcome_closes_when_it_changes(world, monkeyp
     assert [f["title"] for f in q("select title from findings where source='reviewer'")] == ["Values look low"]
 
 
+def test_a_problem_found_by_a_rule_is_not_repeated_by_the_analyst(world):
+    from app.pipeline import _said_by_rule, recheck
+    rules = [{"clause": "G-5", "kind": "missing", "severity": "stop"}, {"clause": "S-1", "kind": "history", "severity": "note"}, {"clause": "C-27", "kind": "appetite", "severity": "check"}]
+    assert _said_by_rule({"clause": "G-5", "kind": "missing"}, rules) and _said_by_rule({"clause": "S-1", "kind": "missing"}, rules)
+    assert not _said_by_rule({"clause": "G-5", "kind": "conflict"}, rules) and not _said_by_rule({"clause": "C-27", "kind": "appetite"}, rules) and not _said_by_rule({"clause": None, "kind": "other"}, rules)
+    load("02-missing-loss-runs")
+    s = sub("02-missing-loss-runs")
+    q("insert into findings(submission_id,round,source,severity,kind,title,detail,clause,evidence) values (%s,1,'analyst','stop','missing','Claims history is missing','Again','G-5','[]')", [s["id"]])
+    recheck(s["id"])
+    assert not q("select 1 from findings where submission_id=%s and source='analyst' and clause='G-5'", [s["id"]]) and q("select 1 from findings where submission_id=%s and source='rule' and clause='G-5'", [s["id"]])
+
+
 def agents_used(sid):
     return [r["agent"] for r in q("select distinct agent from agent_runs where submission_id=%s order by agent", [sid])]
 

@@ -4,6 +4,7 @@ email:       pending -> clear (becomes a submission) | held (waits for a person)
 submission:  read -> analyse -> review -> done       (or failed, which goes to a person with what there is)
              read -> hold -> analyse ...             (another broker sent the same business: a person chooses first)
 """
+import os
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
@@ -45,11 +46,13 @@ def tick() -> dict:
     return {"did": None, "note": note}
 
 
-CHECKS = "2026-12-31 pairs and history, fairly, in proportion"  # change this when the coded rules change, so that open submissions are checked again
+CHECKS = "2027-01-01 each problem once"  # change this when the coded rules change, so that open submissions are checked again
 
 
 def _apply_new_checks():
     """Runs once after an update: open submissions get the new coded checks without using any agent."""
+    if os.environ.get("VERCEL_ENV") == "preview":  # a preview shares the live data, so it must not change it just by being open
+        return
     if not one("""insert into settings(key,value) values ('checks',%s) on conflict (key) do update set value=excluded.value, updated_at=now()
         where settings.value is distinct from excluded.value returning key""", [Jsonb(CHECKS)]):
         return
@@ -311,10 +314,19 @@ def recheck(sid: int):
         for f in found:
             if f["title"] not in settled:
                 _finding(c, sid, s["round"], "rule", f)
+        for f in q("select id,clause,kind from findings where submission_id=%s and round=%s and source='analyst' and resolved_at is null", [sid, s["round"]], c):
+            if _said_by_rule(f, found):
+                q("delete from findings where id=%s", [f["id"]], c)
         q("update submissions set tiv=%s where id=%s", [totals["total_insured_value"], sid], c)
     if s["stage"] == "hold" and s["status"] in ("assistant", "waiting_broker") and not waits_for_choice(sid):
         if one("update submissions set stage='analyse', status='preparing', attempts=0 where id=%s and stage='hold' and status=%s returning id", [sid, s["status"]]):
             audit("System", "Analysis started: no longer waiting for a choice", submission=sid)
+
+
+def _said_by_rule(f: dict, rules: list[dict]) -> bool:
+    """Does a coded rule already raise this? Then the Analyst's copy only adds clutter. Its words stay in the full record."""
+    clause = f["clause"]
+    return bool(clause) and not clause.startswith("C-") and any(r.get("clause") == clause and (r["kind"] == f["kind"] and r["severity"] != "note" or clause == "S-1") for r in rules)
 
 
 def _finding(c, sid: int, round: int, source: str, f: dict, evidence: list | None = None):
@@ -391,6 +403,8 @@ def _analyse(sid: int, earlier: tuple[dict, str] | None = None) -> agents.Analys
                              [{"text": flag["quote"], "document_id": f["id"], "page": flag["page"], "quote": flag["quote"], "check": "verified"}])
         for f in a.findings:
             if f.kind == "duplicate" and similar(sid):  # the coded rule raises this one, and lifts it when a person chooses
+                continue
+            if _said_by_rule(f.model_dump(), found):
                 continue
             _finding(c, sid, s["round"], "analyst", {**f.model_dump(), "detail": f.text}, [point(f)] if f.quote else [])
         q("insert into recommendations(submission_id,round,outcome,summary,reasons_for,reasons_against,revised,guide_version,analysis) values (%s,%s,%s,%s,%s,%s,%s,%s,%s)",

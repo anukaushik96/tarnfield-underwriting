@@ -67,3 +67,5 @@ details summary{cursor:pointer;font-weight:600;font-size:15px}.plain{padding-lef
 
 .brokers{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}.brokers small{display:block}.choosing .hint{margin:10px 0 0;font-size:14px}.choosing .acts{border-top:1px solid var(--line);padding-top:12px;margin-top:14px}
 #do-decide:not(:has(input:checked)) .then{display:none}#do-decide .then label{display:block;margin-bottom:12px}
+.fold{margin-top:12px}.fold>summary{color:var(--tarn-2);font-weight:500;padding:4px 0}.fold>summary+*{margin-top:8px}
+h1 .beside{float:right;font-size:15px;letter-spacing:0}
