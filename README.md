@@ -74,7 +74,7 @@ Adding up values, dates, limits, exclusions and authority is plain code (`app/ru
 | See insights and records | | | yes | yes |
 | Add people, set roles, limits and the guide | | | | yes |
 
-The rules about who may decide, and up to what value, are checked three times: on the screen, in the server and in the database itself. The audit trail, decisions and guide versions can be added to but not edited: the database refuses it.
+The rules about who may decide, and up to what value, are checked three times: on the screen, in the server and in the database itself. The audit trail, decisions and guide versions can be added to but not edited: the database refuses it. The full trail stays in the database (`audit_events`); on screen, each submission's record shows its own part.
 
 ### Phishing
 

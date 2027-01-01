@@ -240,11 +240,8 @@ def test_records_keep_the_search_across_pages(world):
     assert [len(p) for p in pages] == [25, 5] and len({r for p in pages for r in p}) == 30
     assert "Nothing matches" in victor.get("/records?find=zzz&page=4").text
     assert "1 to 25 of 93" in victor.get("/records").text
-    for i in range(120):
-        audit("System", f"Test {i}")
-    n = must("select count(*) n from audit_events")["n"]
-    t = login("Victor").get("/records?events=2&find=Firm").text
-    assert "51 to 100 of " in t and n > 120 and "find=Firm" in t
+    audit("System", "Kept in the database")
+    assert "Kept in the database" not in victor.get("/records").text and one("select 1 from audit_events where action='Kept in the database'")
 
 
 def test_held_email_pages_and_counts(world):
