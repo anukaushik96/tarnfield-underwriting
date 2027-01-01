@@ -12,7 +12,7 @@ More to read: [functional document](docs/functional-document.md), [technical doc
 |---|---|---|---|
 | Underwriting assistant | `maya.okafor@tarnfield.example` | `quarry-harbor-338` | New submissions, held email, passing work on |
 | Underwriter, up to $10 million | `tom.reyes@tarnfield.example` | `meadow-saddle-783` | Files passed to Tom |
-| Underwriter, up to $25 million | `elena.marsh@tarnfield.example` | `anchor-willow-229` | Files passed to Elena |
+| Underwriter, up to $50 million | `elena.marsh@tarnfield.example` | `anchor-willow-229` | Files passed to Elena |
 | Higher authority | `victor.hale@tarnfield.example` | `lantern-falcon-899` | Referred files, insights, records, agent tests |
 | Super user | `sam.whitlock@tarnfield.example` | `granite-orchard-787` | People, limits, guide, samples. Cannot decide |
 
@@ -27,7 +27,7 @@ Tarnfield Commercial Insurance, its people, its brokers and every submission her
 3. Open **Held email** to see two phishing emails that no agent was allowed to open.
 4. Two brokers sent **Larkfield Precision Components**, so both files are paused. Open one, compare them side by side and choose which broker to work with. The other file is closed but stays on record.
 5. Open **Marlowe Tile Supply**: the application is a Word file, and the claims history was only shared as a Google Drive link. The agents say so instead of opening the link.
-6. Pass the **Larkfield** file you kept to **Tom Reyes** and **Delmont Cold Storage** to **Elena Marsh**. Sign in as each of them and decide. Elena cannot approve Delmont, because $40.3 million is above her limit, so she refers it to **Victor Hale**.
+6. Pass the **Larkfield** file you kept to **Tom Reyes** and **Delmont Cold Storage** to **Elena Marsh**. Sign in as each of them and decide. Delmont's $40.3 million is within Elena's limit, but the guide says cold storage must be referred, so she refers it to **Victor Hale**.
 7. Look at the **Policy system** (a separate page), then **Insights**, **Records** and **Agent tests** as Victor.
 8. Open **Brightwater Millwork**. The name is new, but the tax ID belongs to a business Tarnfield declined in 2024 under another name, and the new loss runs leave out a fire we already know about. **Business history** shows everything in one place.
 9. Open **Copper Lantern Taverns**. Nothing in it is excluded, but the guide refers bars that earn more than 30% from alcohol. **Guide** lists every clause.
@@ -143,7 +143,7 @@ Please challenge these. They are the decisions I would confirm with the client f
 1. "US commercial property and liability" means new business for mid-sized firms. Renewals, mid-term changes and claims handling are out of scope.
 2. The appetite guide was not supplied, so I wrote one with 143 clauses. The numbers in it (revenue range, value limits, excluded states and work, claims thresholds) are invented and can be changed on the Admin page. An underwriter at Tarnfield should replace all of it.
 3. A complete submission is an application, a schedule of values and five years of loss runs valued within 90 days.
-4. "Higher authority" is a senior person who decides what is above an underwriter's limit. The limits ($10 million and $25 million of total insured value) are invented.
+4. "Higher authority" is a senior person who decides what is above an underwriter's limit. The limits ($10 million, and $50 million for senior underwriters, of total insured value) come from the client, Dana Whitfield.
 5. Authority depends on total insured value only. A real scheme would also use the class of business, limits and catastrophe exposure.
 6. If the schedule and the application disagree, the schedule sets the value used for authority until a person corrects it.
 7. The agents never suggest a price, premium or terms. "Quote" means "worth quoting". Pricing stays in Tarnfield's own tools.

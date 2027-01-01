@@ -67,15 +67,15 @@ def test_full_path_to_a_quote_and_the_policy_system(world):
 
 def test_authority_limit_and_referral(world):
     load("05-above-authority")
-    s, elena, victor = sub("05-above-authority"), person("Elena"), person("Victor")
-    actions.hand_over(person("Maya"), s["ref"], elena["id"], "Returning client.")
+    s, tom, victor = sub("05-above-authority"), person("Tom"), person("Victor")
+    actions.hand_over(person("Maya"), s["ref"], tom["id"], "Returning client.")
     with pytest.raises(NotAllowed):
-        actions.decide(elena, s["ref"], "quote", REASON)
+        actions.decide(tom, s["ref"], "quote", REASON)
     with pytest.raises(psycopg.errors.RaiseException):  # and the database refuses it too
-        q("insert into decisions(submission_id,user_id,role,outcome,reason,snapshot) values (%s,%s,'','quote','long enough reason','{}')", [s["id"], elena["id"]])
+        q("insert into decisions(submission_id,user_id,role,outcome,reason,snapshot) values (%s,%s,'','quote','long enough reason','{}')", [s["id"], tom["id"]])
     with pytest.raises(NotAllowed):
         actions.decide(victor, s["ref"], "quote", REASON)  # not referred yet
-    actions.decide(elena, s["ref"], "refer", "Above my limit of 25 million.")
+    actions.decide(tom, s["ref"], "refer", "Above my limit of 10 million.")
     actions.decide(victor, s["ref"], "quote", REASON)
     assert sub("05-above-authority")["status"] == "quoted"
 

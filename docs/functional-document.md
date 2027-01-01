@@ -11,7 +11,7 @@ Brokers email insurance submissions for US commercial property and liability. Th
 | Role | Does | Cannot |
 |---|---|---|
 | Underwriting assistant | Reviews new files, corrects details, adds files, asks the broker, passes files on | Decide |
-| Underwriter | Decides files passed to them, up to a personal limit of $10 million or $25 million | Decide above the limit |
+| Underwriter | Decides files passed to them, up to a personal limit of $10 million or $50 million | Decide above the limit |
 | Higher authority | Decides referred files, sees insights and records | |
 | Super user | Manages people, limits, the guide and samples; releases held email | Decide |
 
