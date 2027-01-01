@@ -249,7 +249,7 @@ def work(request: Request, user: Person):
                   ("Decided", "", queue("s.status in ('quoted','declined')", order=recent)[:15])]
     else:
         groups = [("Every submission", "You can see everything here. Super users cannot decide submissions.", queue("true", order=recent))]
-    return page(request, "work.html", user, groups=groups, address=inbox.address(), health=health() if user["role"] == "super" else None)
+    return page(request, "work.html", user, groups=groups, address=inbox.address())
 
 
 def health() -> list[dict]:
@@ -721,7 +721,7 @@ def quality(request: Request, user: Annotated[dict, role("super", "authority")])
 
 @app.get("/policy-system")
 def policy_page(request: Request, user: Person):
-    return templates.TemplateResponse(request, "policy_system.html", {"policies": q("select * from policy_system_full.policies order by effective desc"), "rows": q("select * from policy_system_full.submissions order by updated_at desc limit 50"), "log": q("select * from policy_system_full.api_log order by id desc limit 25")})
+    return templates.TemplateResponse(request, "policy_system.html", {"policies": q("select * from policy_system_full.policies order by effective desc"), "rows": q("select * from policy_system_full.submissions order by updated_at desc limit 50")})
 
 
 # --- background work ---------------------------------------------------------------------------------------------------

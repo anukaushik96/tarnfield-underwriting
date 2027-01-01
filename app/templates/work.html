@@ -2,9 +2,6 @@
 {% block title %}Work{% endblock %}
 {% block main %}
 <h1>{{ 'All work' if user.role == 'super' else 'Your work' }}{% if user.role == 'assistant' %} <a class="button beside" href="/new">Add a submission</a>{% endif %}</h1>
-{% if health %}
-<ul class="health">{% for h in health %}<li class="{{ 'ok' if h.ok else 'bad' }}"><b>{{ h.name }}</b><span>{{ h.text }}</span></li>{% endfor %}</ul>
-{% endif %}
 {% for title, hint, rows in groups %}{% if rows or loop.first %}
 <section class="queue">
 <h2>{{ title }} <span class="n">{{ rows|length }}</span></h2>{% if hint %}<p class="hint">{{ hint }}</p>{% endif %}
