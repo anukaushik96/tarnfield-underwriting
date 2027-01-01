@@ -10,13 +10,15 @@ from .documents import CSV, DOCX, PDF, TEXT, XLSX, word_risks
 
 OWN_DOMAIN = "tarnfield.example"
 STAFF = ["dana whitfield", "victor hale", "maya okafor", "tom reyes", "elena marsh", "sam whitlock"]
-PERSONAL = {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "yahoo.com", "icloud.com", "proton.me", "protonmail.com"}
+PERSONAL = {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "yahoo.com", "icloud.com", "proton.me", "protonmail.com", "pm.me",
+            "aol.com", "aim.com", "msn.com", "me.com", "mac.com", "ymail.com", "rocketmail.com", "mail.com", "gmx.com", "gmx.net", "zoho.com", "zohomail.com", "fastmail.com", "hey.com", "juno.com", "netzero.net",
+            "comcast.net", "att.net", "sbcglobal.net", "bellsouth.net", "verizon.net", "cox.net", "charter.net", "spectrum.net", "rr.com", "twc.com", "optonline.net", "optimum.net", "earthlink.net", "frontier.com", "frontiernet.net", "windstream.net", "centurylink.net", "embarqmail.com", "q.com"}
 SHORTENERS = {"bit.ly", "tinyurl.com", "t.co", "goo.gl", "is.gd", "ow.ly", "rebrand.ly", "cutt.ly"}
 SHARING = {"drive.google.com": "Google Drive", "docs.google.com": "Google Drive", "dropbox.com": "Dropbox", "onedrive.live.com": "OneDrive", "1drv.ms": "OneDrive", "sharepoint.com": "SharePoint", "box.com": "Box",
            "wetransfer.com": "WeTransfer", "we.tl": "WeTransfer", "sharefile.com": "ShareFile", "icloud.com": "iCloud"}
 ALLOWED = {PDF: {"pdf"}, XLSX: {"xlsx"}, DOCX: {"docx"}, CSV: {"csv"}, TEXT: {"txt", "md", "eml"}, "image/png": {"png"}, "image/jpeg": {"jpg", "jpeg"}, "image/gif": {"gif"}}
 DANGEROUS = {"html", "htm", "exe", "js", "vbs", "bat", "cmd", "ps1", "scr", "msi", "jar", "lnk", "iso", "img", "zip", "rar", "7z", "svg", "docm", "xlsm", "pptm", "hta", "one"}
-POINTS = {"critical": 100, "high": 50, "low": 10, "good": 0}
+POINTS = {"critical": 100, "high": 50, "low": 10, "note": 0, "good": 0}
 
 
 def domain_of(addr: str) -> str:
@@ -24,7 +26,9 @@ def domain_of(addr: str) -> str:
 
 
 def base(domain: str) -> str:
-    return ".".join(domain.split(".")[-2:])
+    parts = domain.split(".")
+    shared = len(parts) > 2 and len(parts[-1]) == 2 and parts[-2] in ("co", "com", "org", "net", "gov", "edu", "ac")  # co.uk and com.au belong to nobody
+    return ".".join(parts[-3 if shared else -2:])
 
 
 def same_sender(a: str, b: str) -> bool:
