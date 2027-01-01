@@ -16,7 +16,7 @@ SHARING = {"drive.google.com": "Google Drive", "docs.google.com": "Google Drive"
            "wetransfer.com": "WeTransfer", "we.tl": "WeTransfer", "sharefile.com": "ShareFile", "icloud.com": "iCloud"}
 ALLOWED = {PDF: {"pdf"}, XLSX: {"xlsx"}, DOCX: {"docx"}, CSV: {"csv"}, TEXT: {"txt", "md", "eml"}, "image/png": {"png"}, "image/jpeg": {"jpg", "jpeg"}, "image/gif": {"gif"}}
 DANGEROUS = {"html", "htm", "exe", "js", "vbs", "bat", "cmd", "ps1", "scr", "msi", "jar", "lnk", "iso", "img", "zip", "rar", "7z", "svg", "docm", "xlsm", "pptm", "hta", "one"}
-POINTS = {"critical": 100, "high": 50, "low": 10, "good": 0}
+POINTS = {"critical": 100, "high": 50, "low": 10, "note": 0, "good": 0}
 
 
 def domain_of(addr: str) -> str:

@@ -489,6 +489,11 @@ def open_doc(doc_id: int) -> dict:
     return d
 
 
+def may_download(d: dict, user: dict) -> bool:
+    """Files of a held email stay shut, except when it passed the security checks and is held only as a second email for the same business."""
+    return d["submission_id"] is not None or user["role"] in ("assistant", "super") and pipeline.is_repeat(must("select signals from emails where id=%s", [d["email_id"]]))
+
+
 @app.get("/doc/{doc_id}")
 def view_doc(request: Request, doc_id: int, user: Person, page: int = 1, quote: str = ""):
     d = open_doc(doc_id)
@@ -541,7 +546,9 @@ def page_image(doc_id: int, n: int, user: Person):
 
 @app.get("/file/{doc_id}")
 def file(doc_id: int, user: Person):
-    d = open_doc(doc_id)
+    d = must("select * from documents where id=%s", [doc_id])
+    if not may_download(d, user):
+        raise HTTPException(403, "Files from held email cannot be opened.")
     safe = re.sub(r"[^\w.\- ]", "_", d["filename"])
     return Response(bytes(d["content"]), media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{safe}"', "Content-Security-Policy": "sandbox"})
 
@@ -557,12 +564,16 @@ def held(request: Request, user: Annotated[dict, role("assistant", "super")]):
 @app.get("/held/{email_id}")
 def held_one(request: Request, email_id: int, user: Annotated[dict, role("assistant", "super")]):
     m = must("select e.*, u.name reviewer from emails e left join users u on u.id=e.reviewed_by where e.id=%s", [email_id])
-    return page(request, "held_one.html", user, m=m, text=m["body"].strip() or phishing.html_to_text(m["html"]), links=phishing.links_in(m["body"], m["html"]), files=q("select filename,mime,size from documents where email_id=%s", [email_id]))
+    return page(request, "held_one.html", user, m=m, text=m["body"].strip() or phishing.html_to_text(m["html"]), links=phishing.links_in(m["body"], m["html"]), files=q("select id,filename,mime,size from documents where email_id=%s order by id", [email_id]),
+                first=next((one("select s.*, u.name owner from submissions s left join users u on u.id=s.owner_id where s.ref=%s", [x["ref"]]) for x in m["signals"] if x["id"] == "repeat"), None))
 
 
 @app.post("/held/{email_id}")
 def held_act(request: Request, email_id: int, user: Person, do: Text, reason: Text = ""):
-    (actions.release if do == "release" else actions.reject)(user, email_id, reason)
+    opened = (actions.release if do == "release" else actions.reject)(user, email_id, reason)
+    if do == "release" and not opened:
+        flash(request, "Marked as safe. It is still held, because the same broker already sent this business.")
+        return go(f"/held/{email_id}")
     flash(request, "Released. The agents will read it next." if do == "release" else "Rejected. No agent will read it.")
     return go("/held")
 
@@ -593,7 +604,7 @@ def insights(request: Request, user: Annotated[dict, role("authority", "super")]
     t = must("""select percentile_cont(0.5) within group (order by extract(epoch from prepared_at-created)) prep, percentile_cont(0.5) within group (order by extract(epoch from first_response_at-created)) resp, count(*) n
                 from (select s.prepared_at, s.first_response_at, (select min(at) from audit_events a where a.submission_id=s.id) created from submissions s) x""")
     return page(request, "insights.html", user, ds=ds, judged=[d for d in ds if d["agreed"] is not None], t=t,
-                mail=must("select count(*) n, count(*) filter (where verdict in ('held','released','rejected') and checked_at is not null) stopped, count(*) filter (where verdict='released') released from emails"),
+                mail=must("""select count(*) n, count(*) filter (where verdict in ('held','released','rejected') and checked_at is not null and not (score < 50 and signals @> '[{"id": "repeat"}]')) stopped, count(*) filter (where verdict='released') released from emails"""),
                 fixes=q("select v.field, count(*) n from extracted_values v where v.set_by is not null group by 1 order by 2 desc limit 8"),
                 checks=q("select check_result, count(*) n from extracted_values where set_by is null group by 1 order by 2 desc"),
                 runs=q("select agent, count(*) n, count(*) filter (where status='failed') failed, round(avg(extract(epoch from finished_at-started_at))) secs, sum(tokens_in) tin, sum(tokens_out) tout from agent_runs group by 1 order by min(id)"))
@@ -694,7 +705,7 @@ def admin_reset(request: Request, user: Annotated[dict, role("super")], sure: Te
 def quality(request: Request, user: Annotated[dict, role("super", "authority")]):
     rows = []
     for x in inbox.samples():
-        e = one("select * from emails where sample_key=%s order by id desc limit 1", [x["key"]])
+        e = one("""select * from emails where sample_key=%s and (submission_id is not null or not signals @> '[{"id": "repeat"}]') order by id desc limit 1""", [x["key"]])  # loaded twice: the first one counts
         r: dict[str, Any] = {"x": x, "tests": [], "ref": None, "state": "Not loaded"}
         if e:
             want = x["expect"]

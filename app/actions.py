@@ -38,7 +38,8 @@ def _case(ref: str, *statuses: str) -> dict:
 
 # --- held email -------------------------------------------------------------------------------------------------------
 
-def release(user: dict, email_id: int, reason: str):
+def release(user: dict, email_id: int, reason: str) -> int | None:
+    """-> the submission it opened or joined, or nothing if it stays held because the same broker already sent this business."""
     need(user, "assistant", "super")
     m = must("select * from emails where id=%s", [email_id])
     if m["critical"] and user["role"] != "super":
@@ -50,7 +51,7 @@ def release(user: dict, email_id: int, reason: str):
             raise NotAllowed("Someone already dealt with this email.")
         audit(user, "Email released", email=email_id, detail={"reason": reason, "warnings": [s["title"] for s in m["signals"] if s["level"] in ("critical", "high")]}, c=c)
     try:
-        pipeline.accept(email_id, user, approve)
+        return pipeline.accept(email_id, user, approve)
     except NotAllowed:
         raise
     except Exception as e:  # nothing was saved, so it is still held

@@ -149,11 +149,16 @@ def check_rules(values: dict, locations: list[dict], claims: list[dict], kinds: 
 SAME_REQUEST_DAYS = 90
 
 
+def same_request(a: date | None, b: date | None) -> bool:
+    """Two cover dates close together. An unknown date is treated as the same, so a person looks."""
+    return not (a and b) or abs((a - b).days) <= SAME_REQUEST_DAYS
+
+
 def relate(me: dict, other: dict) -> str:
     """How another submission for the same business relates to this one. Each has status, effective and broker_email."""
     same_broker = same_sender(me["broker_email"], other["broker_email"])
     a, b = me["effective"], other["effective"]
-    same_dates = not (a and b) or abs((a - b).days) <= SAME_REQUEST_DAYS  # an unknown date is treated as the same, so a person looks
+    same_dates = same_request(a, b)
     if other["status"] == "closed":
         return "closed"
     if other["status"] in ("quoted", "declined"):
