@@ -100,7 +100,7 @@ def check_email(m: dict, brokers: list[dict], thread_from: str | None = None) ->
     known = [b["domain"] for b in brokers] + [OWN_DOMAIN]
     domain = domain_of(m["from_addr"])
     if m["source"] == "upload":
-        add("good", "upload", "Added by a colleague", "A signed-in person uploaded this. Its files and text are still checked.")
+        add("good", "upload", "Added by a colleague", "A signed-in person uploaded this, so the sender is not questioned. Its files are still checked.")
     else:
         # 1. Did the sender's mail server prove who it is?
         spf, dkim, dmarc = (_result(m["auth"], k) for k in ("spf", "dkim", "dmarc"))

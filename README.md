@@ -86,7 +86,7 @@ Checks run in this order, and **anything uncertain is held**, including when the
 4. **Attachments:** judged by content, not by name. Web pages, programs, archives, macros, scripts inside PDFs, Word files that load outside content and locked files are stopped.
 5. **Security agent:** reads what the message is trying to make someone do.
 
-Links to Google Drive, Dropbox, OneDrive and similar do not hold an email, but **no agent opens them**. The submission says "Files shared by link, not received yet" until someone asks the broker or adds the files by hand. Added files go through the same checks.
+Links to Google Drive, Dropbox, OneDrive and similar do not hold an email, but **no agent opens them**. The submission says "Files shared by link, not received yet" until someone asks the broker or adds the files by hand. Files a signed-in assistant adds skip the sender checks and the Security agent, because a colleague wrote the message. Code still checks the files, and holds anything unsafe.
 
 A second guard covers documents that pass: text that is hidden, or written to an AI ("ignore previous instructions"), is removed before any agent reads the file and shown to the person as a finding.
 

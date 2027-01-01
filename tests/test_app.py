@@ -557,3 +557,15 @@ def test_a_held_file_goes_on_when_it_turns_out_to_be_another_business(world):
     actions.correct(maya, second["ref"], "insured_name", "Otherwise Named Fittings Inc", "Misread the name")
     run_all()
     assert sub("07-duplicate")["stage"] == "done"
+
+
+def test_a_colleagues_upload_skips_the_security_agent_but_not_the_file_checks(world):
+    maya = person("Maya")
+    good = (inbox.SAMPLES / "01-clean-manufacturer/application.pdf").read_bytes()
+    for i, files in enumerate(([("application.pdf", good)], [("application.pdf", good + b"\n/JavaScript (x)")])):
+        inbox.store(provider_id=f"upload:{i}", source="upload", from_name="Jo", from_addr="jo@broker.com", subject="Added by hand", body="", files=files, actor=maya)
+    run_all()
+    mails = q("select id, verdict, opinion from emails order by id")
+    assert [(m["verdict"], m["opinion"]) for m in mails] == [("clear", None), ("held", None)]
+    assert not q("select 1 from agent_runs where agent='Security'")
+    assert must("select stage from submissions where email_id=%s", [mails[0]["id"]])["stage"] == "done" and not q("select 1 from submissions where email_id=%s", [mails[1]["id"]])

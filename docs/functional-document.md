@@ -17,7 +17,7 @@ Brokers email insurance submissions for US commercial property and liability. Th
 
 ## The journey of a submission
 
-1. **Email arrives.** Coded checks and the Security agent look for phishing. Anything doubtful is held for a person, and its attachments are not opened.
+1. **Email arrives.** Coded checks and the Security agent look for phishing. Anything doubtful is held for a person, and its attachments are not opened. Files that an assistant adds by hand skip the Security agent, but code still checks them.
 2. **Reading.** The Reader agent pulls out the details, each with its page and exact words.
 3. **Analysis.** The Analyst agent runs the rules, looks up past policies and similar submissions, and recommends quote, decline, refer or ask the broker.
 4. **Review.** The Reviewer agent tries to prove the analysis wrong. A challenge sends it back once.

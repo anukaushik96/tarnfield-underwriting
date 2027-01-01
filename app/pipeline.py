@@ -126,6 +126,12 @@ def _guarded(work, table: str, row: dict) -> str:
 
 def screen(email_id: int):
     m = inbox.load(email_id)
+    if m["source"] == "upload":  # a signed-in colleague wrote the message, so only the files need checking, and code has done that
+        if phishing.must_hold(m["signals"]):
+            return _hold(email_id, None)
+        q("update emails set verdict='clear', checked_at=now() where id=%s", [email_id])
+        audit("System", "Files checked", email=email_id, detail={"why": "Added by a colleague, so the Security agent was not needed."})
+        return accept(email_id)
     if any(s["level"] == "critical" for s in m["signals"]):
         _hold(email_id, None)  # held at once; the agent's opinion below is only extra information for the person
         try:
