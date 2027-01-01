@@ -389,8 +389,6 @@ def next_step(user: dict, c: dict, can: dict, over: bool, same: list, links: lis
         else:
             text, why, main = "Next: pass it to an underwriter", f"{suggest} An underwriter decides.", "pass"
         return {"text": text, "why": why, "main": main, "actions": actions_, "pair": pair, "two": two}
-    if can["take"]:
-        return {"text": "Next: take this case", "why": "It stays with you, and your colleagues can see that you have it.", "main": "take", "actions": []}
     if user["role"] == "assistant" and s["claimed_by"] and s["status"] in ("assistant", "waiting_broker"):
         return {"text": f"{c['who'][s['claimed_by']]} has this case", "why": "You can read it. If they are away, the platform administrator can move it to you.", "main": None, "actions": []}
     wait = {"assistant": "An assistant is getting this ready", "waiting_broker": "Waiting for the broker's reply", "underwriter": f"{s['owner']} is deciding", "referred": "A higher authority is deciding"}.get(s["status"])

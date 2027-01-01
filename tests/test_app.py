@@ -312,7 +312,7 @@ def test_next_action_is_at_the_top_for_whoever_acts(world):
         assert page.count('id="next"') == 1 and page.index('id="next"') < page.index("What the agents think")
         return page[page.index('id="next"'):page.index("What the agents think")]
 
-    assert "Next: take this case" in top(maya, clean) and "Ask the broker" not in top(maya, clean)
+    assert "Take this case" in top(maya, clean) and "Ask the broker" not in top(maya, clean)
     for ref in (clean, unclear):
         maya.post(f"/s/{ref}/take")
     assert "Next: pass it to an underwriter" in top(maya, clean) and f"/s/{clean}/hand-over" in top(maya, clean)

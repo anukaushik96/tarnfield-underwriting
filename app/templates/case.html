@@ -34,7 +34,9 @@
     <button class="primary">Move the case</button></form>
 </section>
 {% endif %}
-{% if next and not (can.assign and s.stage == 'done') %}
+{% if can.take %}
+<form method="post" action="/s/{{ s.ref }}/take" id="next"><button class="primary">Take this case</button></form>
+{% elif next and not (can.assign and s.stage == 'done') %}
 <section class="next{% if next.main in ('choose', 'decide') %} choosing{% endif %}" id="next" aria-label="Next action">
   <p><b>{{ next.text }}</b><small>{{ next.why }}</small></p>
   {% for m in waiting %}<p class="notice waiting"><b>The broker sent another email about this business on {{ m.received_on.strftime('%-d %b %Y') }}{% if m.files %}, with {{ m.files }}{% endif %}.</b> It is not part of this file yet. If you need it, choose Return and the assistant can add it.</p>{% endfor %}
@@ -48,7 +50,6 @@
     <button class="primary">Keep the chosen {{ 'broker' if r.other_broker else 'file' }}, close the other{{ ' file' if r.other_broker }}</button>
     <p class="hint">The closed file stays on record and can be opened again.{% if r.other_broker %} Neither broker is told about the other.{% endif %}</p>
   </form>{% endfor %}{% endif %}
-  {% if can.take %}<form method="post" action="/s/{{ s.ref }}/take"><button class="primary">Take this case</button></form>{% endif %}
   {% if can.choose and next.main != 'decide' %}<div class="acts">
   {% for k, label in next.actions if not (k == 'decide' and next.main == 'decide') %}<button type="button" data-open="{{ k }}" aria-expanded="false" aria-controls="do-{{ k }}"{% if next.main == k %} class="primary"{% elif next.main == 'choose' %} class="quiet"{% endif %}>{{ label }}</button>{% endfor %}
   </div>{% endif %}
