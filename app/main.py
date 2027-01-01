@@ -237,19 +237,19 @@ def queue(where: str, params: list = [], order: str = "least(s.need_by, s.effect
 def work(request: Request, user: Person):
     recent = "s.id desc"
     if user["role"] == "assistant":
-        groups = [("Ready for you", "The agents have read these. Soonest answer first, or cover start if the broker gave no date. Check, then pass on or ask the broker.", queue("s.status='assistant'")),
+        groups = [("Ready for you", "Soonest date first.", queue("s.status='assistant'")),
                   ("Agents are reading", "", queue("s.status='preparing'")),
-                  ("Waiting for the broker", "A reply is added to the submission by itself.", queue("s.status='waiting_broker'")),
+                  ("Waiting for the broker", "Replies are added automatically.", queue("s.status='waiting_broker'")),
                   ("Passed on or closed", "", queue("s.status in ('underwriter','referred','quoted','declined','closed')", order=recent)[:10])]
     elif user["role"] == "underwriter":
-        groups = [("For your decision", f"Your limit is {money(user['tiv_limit'])} of total insured value. Above it, refer.", queue("s.status='underwriter' and s.owner_id=%s", [user["id"]])),
+        groups = [("For your decision", f"You can quote up to {money(user['tiv_limit'])}. Refer anything above that.", queue("s.status='underwriter' and s.owner_id=%s", [user["id"]])),
                   ("You decided", "", queue("s.status<>'underwriter' and exists (select 1 from decisions d where d.submission_id=s.id and d.user_id=%s)", [user["id"]], recent)[:15])]
     elif user["role"] == "authority":
-        groups = [("Referred to you", "Above an underwriter's limit, or sent up for judgement.", queue("s.status='referred'")),
+        groups = [("Referred to you", "Above an underwriter's limit, or needs your judgement.", queue("s.status='referred'")),
                   ("With underwriters", "", queue("s.status='underwriter'")),
                   ("Decided", "", queue("s.status in ('quoted','declined')", order=recent)[:15])]
     else:
-        groups = [("Every submission", "You can see everything here. Super users cannot decide submissions.", queue("true", order=recent))]
+        groups = [("Every submission", "You can view everything, but not decide.", queue("true", order=recent))]
     return page(request, "work.html", user, groups=groups, address=inbox.address())
 
 
