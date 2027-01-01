@@ -11,32 +11,24 @@
 <div class="left">
 <header class="casehead">
   <p class="crumb"><a href="/work">Work</a> / {{ s.ref }}</p>
+  {% if can.take %}<form method="post" action="/s/{{ s.ref }}/take" class="take"><button>Take this case</button></form>{% endif %}
   <h1>{{ 'New submission' if s.insured == 'Reading…' else s.insured }}</h1>
   <dl class="facts">
     <div><dt>Insured value</dt><dd>{{ s.tiv|money if s.tiv is not none else 'Unknown' }}</dd></div>
-    <div><dt>Status</dt><dd>{{ STATUS[s.status] }}{% if s.owner and s.status == 'underwriter' %}, {{ s.owner }}{% endif %}</dd></div>
+    <div><dt>Status</dt><dd>{{ STATUS[s.status] }}{% if s.owner and s.status == 'underwriter' %}, {{ s.owner }}{% elif s.claimed_by and s.status in ('preparing', 'assistant', 'waiting_broker') %}, {{ who[s.claimed_by] }}{% endif %}
+      {% if can.assign %}<details class="act move"><summary>{{ 'Move to someone else' if s.claimed_by else 'Assign' }}</summary><form method="post" action="/s/{{ s.ref }}/reassign">
+        <label>To<select name="to" required><option value="" disabled selected>Choose</option>{% for a in assistants if a.id != s.claimed_by %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}{% if s.claimed_by %}<option value="nobody">Nobody</option>{% endif %}</select></label>
+        <label>Why<input name="note" required minlength="10"></label><button>Save</button></form></details>{% endif %}</dd></div>
     <div><dt>Broker</dt><dd>{{ s.broker_name or s.broker_email }}</dd></div>
     <div><dt>Received</dt><dd>{{ s.received_at|ago }}{% if s.round > 1 %}, round {{ s.round }}{% endif %}</dd></div>
     {% if s.need_by %}<div><dt>Needed by</dt><dd>{{ s.need_by }}</dd></div>{% endif %}
     {% if s.effective %}<div><dt>Cover starts</dt><dd>{{ s.effective }}</dd></div>{% endif %}
-    {% if s.claimed_by and s.status in ('preparing', 'assistant', 'waiting_broker') %}<div><dt>Who has it</dt><dd>{{ 'You' if s.claimed_by == user.id else who[s.claimed_by] }}{% if s.claimed_by != user.id and active %}, active {{ active|ago }}{% endif %}</dd></div>{% endif %}
     {% if business %}<div><dt>Business history</dt><dd><a href="/business/{{ business.id }}">Everything under this tax ID</a></dd></div>{% endif %}
     {% if s.policy_sync and not s.policy_sync.ok %}<div><dt>Policy system</dt><dd><span class="warn">Not updated</span> <form method="post" action="/s/{{ s.ref }}/policy" class="inline"><button class="quiet">Send again</button></form></dd></div>{% endif %}
   </dl>
 </header>
 
-{% if can.assign %}
-<section class="next" aria-label="Who has this case">
-  <p><b>{{ who[s.claimed_by] ~ ' has this case' if s.claimed_by else 'Nobody has this case yet' }}</b><small>{{ ('Last active on it ' ~ (active|ago) if active else 'They have not worked on it yet') ~ '. Move it if they are away, or if it was taken by mistake.' if s.claimed_by else 'An assistant can take it, or you can give it to one.' }}</small></p>
-  <form method="post" action="/s/{{ s.ref }}/reassign">
-    <label>Give it to<select name="to" required><option value="" disabled selected>Choose</option>{% for a in assistants if a.id != s.claimed_by %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}{% if s.claimed_by %}<option value="nobody">Nobody: back to the shared list</option>{% endif %}</select></label>
-    <label>Why? This is kept in the record.<input name="note" required minlength="10" placeholder="For example: Maya is on leave until Monday"></label>
-    <button class="primary">Move the case</button></form>
-</section>
-{% endif %}
-{% if can.take %}
-<form method="post" action="/s/{{ s.ref }}/take" id="next"><button class="primary">Take this case</button></form>
-{% elif next and not (can.assign and s.stage == 'done') %}
+{% if next and not (can.assign and s.stage == 'done') %}
 <section class="next{% if next.main in ('choose', 'decide') %} choosing{% endif %}" id="next" aria-label="Next action">
   <p><b>{{ next.text }}</b><small>{{ next.why }}</small></p>
   {% for m in waiting %}<p class="notice waiting"><b>The broker sent another email about this business on {{ m.received_on.strftime('%-d %b %Y') }}{% if m.files %}, with {{ m.files }}{% endif %}.</b> It is not part of this file yet. If you need it, choose Return and the assistant can add it.</p>{% endfor %}

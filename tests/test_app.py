@@ -312,13 +312,14 @@ def test_next_action_is_at_the_top_for_whoever_acts(world):
         assert page.count('id="next"') == 1 and page.index('id="next"') < page.index("What the agents think")
         return page[page.index('id="next"'):page.index("What the agents think")]
 
-    assert "Take this case" in top(maya, clean) and "Ask the broker" not in top(maya, clean)
+    page = maya.get(f"/s/{clean}").text
+    assert "Take this case" in page and 'id="next"' not in page
     for ref in (clean, unclear):
         maya.post(f"/s/{ref}/take")
     assert "Next: pass it to an underwriter" in top(maya, clean) and f"/s/{clean}/hand-over" in top(maya, clean)
     assert "Next: ask the broker" in top(maya, unclear) and f"/s/{unclear}/ask" in top(maya, unclear)
     assert "An assistant is getting this ready" in top(tom, clean) and "<form" not in top(tom, clean)
-    assert "Maya Okafor has this case" in sam.get(f"/s/{clean}").text and f"/s/{clean}/reassign" in sam.get(f"/s/{clean}").text
+    assert "With assistant, Maya Okafor" in sam.get(f"/s/{clean}").text and f"/s/{clean}/reassign" in sam.get(f"/s/{clean}").text
     maya.post(f"/s/{clean}/hand-over", data={"underwriter_id": person("Tom")["id"]})
     assert "Next: make your decision" in top(tom, clean) and f"/s/{clean}/decide" in top(tom, clean)
     assert "Tom Reyes is deciding" in top(sam, clean) and "<form" not in top(sam, clean)
