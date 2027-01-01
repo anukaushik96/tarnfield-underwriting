@@ -79,6 +79,7 @@ Submissions team, Tarnfield Commercial Insurance{% else %}{{ draft.draft_body if
 </section>
 {% endif %}
 
+{% if checking and s.status != 'preparing' %}<p class="notice" data-live><b>Something was added to this submission and is still being checked.</b> This page updates by itself. There is no need to add it again.</p>{% endif %}
 {% if s.status == 'preparing' %}
 <section class="progress" data-live>
   <h2>{{ STAGE[s.stage] }}</h2>
