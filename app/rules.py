@@ -5,6 +5,7 @@ from difflib import SequenceMatcher
 
 from .guide import STANCE, classify, money, stance
 from .phishing import same_sender
+from .states import is_blank, place_of, state_of
 
 OUTCOMES = ["quote", "refer", "ask_broker", "decline"]
 NOT_QUOTE = ["refer", "ask_broker", "decline"]
@@ -119,12 +120,17 @@ def check_rules(values: dict, locations: list[dict], claims: list[dict], kinds: 
             add("check", "missing", f"Not found in the file: {', '.join(blanks)}", "Missing or unreadable. Check the original or ask the broker.")
 
     ex = r["excluded_states"]
-    outside = [l for l in locations if (l.get("state") or "").upper() in ex]
-    home = (v.get("state") or "").upper() in ex
+    banned = {state_of(x) or x for x in ex}
+    outside = [l for l in locations if place_of(l) in banned]
+    home = state_of(v.get("state")) in banned
     if home or (outside and sum(map(loc_value, outside)) > (total or 0) / 2):
         add("stop", "appetite", "Outside our territory", (f"Based in {v['state']}. " if home else "") + f"Excluded states: {', '.join(ex)}.", "G-1", ["decline"])
     elif outside:
         add("check", "appetite", "A location is in an excluded state", "; ".join(str(l["address"]) for l in outside), "G-1")
+    unclear = [f"the business is based in “{v['state']}”"] if not is_blank(v.get("state")) and not state_of(v["state"]) else []
+    unclear += [f"{l['address'] or 'a location'} is in “{l['state']}”" for l in locations if not is_blank(l.get("state")) and not place_of(l)]
+    if unclear:  # no clause, so that the Analyst's own point about G-1 stays
+        add("check", "appetite", "State is not clear", f"The file says {'; '.join(unclear)}. Check it against the excluded states: {', '.join(ex)}.")
 
     ops = " ".join([v.get("operations") or "", v.get("class_code") or "", *(l.get("occupancy") or "" for l in locations)]).lower()
     hit = [x for x in r["excluded_operations"] if x.lower() in ops]
@@ -293,7 +299,7 @@ def more_rules(values: dict, locations: list[dict], claims: list[dict], received
     if bare:
         add("check", "appetite", "Large building without sprinklers", "; ".join(f"{l['address']}: {money(loc_value(l))}" for l in bare), "P-4")
     for key, clause, title, text in (("wind_states", "P-11", "Windstorm area", "A separate wind deductible is needed. Check the distance to the coast."), ("quake_states", "P-12", "Earthquake area", "Earthquake is not included. Check the building's design.")):
-        hit = [l for l in locations if (l.get("state") or "").upper() in r[key]]
+        hit = [l for l in locations if place_of(l) in {state_of(x) or x for x in r[key]}]
         if hit:
             add("check", "appetite", title, f"{'; '.join(str(l['address']) for l in hit)}. {text}", clause, OUTCOMES)
     ded = num(v.get("property_deductible"))

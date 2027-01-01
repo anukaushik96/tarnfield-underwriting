@@ -11,6 +11,7 @@ from .agents import FIELDS, NUMERIC
 from .db import audit, must, one, q, tx
 from .guide import CLASSES, LABELS, RULES, STANCE, clauses_for, money
 from .rules import num, tax_key, to_date
+from .states import state_of
 
 
 class NotAllowed(Exception):
@@ -94,6 +95,11 @@ def correct(user: dict, ref: str, field: str, value: str, note: str):
         value = start.isoformat()
     if field == "tax_id" and not tax_key(value):
         raise NotAllowed("A federal tax ID has nine digits.")
+    if field == "state":
+        code = state_of(value)
+        if not code:
+            raise NotAllowed("Enter one US state, for example Florida or FL.")
+        value = code
     old = one("select * from extracted_values where submission_id=%s and field=%s and current", [s["id"], field])
     with tx() as c:
         q("update extracted_values set current=false where submission_id=%s and field=%s", [s["id"], field], c)
@@ -102,7 +108,7 @@ def correct(user: dict, ref: str, field: str, value: str, note: str):
         if field == "insured_name":
             q("update submissions set insured=%s where id=%s", [value, s["id"]], c)
         if field == "state":
-            q("update submissions set state=%s where id=%s", [value.upper()[:2], s["id"]], c)
+            q("update submissions set state=%s where id=%s", [value, s["id"]], c)
         if field == "effective_date":
             q("update submissions set effective=%s where id=%s", [start, s["id"]], c)
         audit(user, "Detail corrected", submission=s["id"], detail={"field": field, "from": old and old["value"], "to": value, "why": note}, c=c)
@@ -400,8 +406,15 @@ def publish_guide(user: dict, form: dict, note: str) -> int:
             rules[k] = {c["id"]: form[c["id"]] for c in CLASSES if form.get(c["id"]) in STANCE and form[c["id"]] != c["stance"]}
             continue
         raw = str(form.get(k, "")).strip()
-        if isinstance(old, list):
-            rules[k] = [x.strip().upper() if k.endswith("_states") else x.strip().lower() for x in raw.replace("\n", ",").split(",") if x.strip()]
+        if k.endswith("_states"):
+            rules[k] = []
+            for x in filter(None, map(str.strip, re.split(r"[,;\n]", raw))):
+                if not (code := state_of(x)):
+                    raise NotAllowed(f"{LABELS[k]}: “{x[:40]}” is not a US state. Put a comma between states.")
+                if code not in rules[k]:
+                    rules[k].append(code)
+        elif isinstance(old, list):
+            rules[k] = [x.strip().lower() for x in raw.replace("\n", ",").split(",") if x.strip()]
         else:
             n = num(raw)
             if n is None or n < 0:
