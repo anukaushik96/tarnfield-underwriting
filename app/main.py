@@ -332,7 +332,8 @@ def submission(request: Request, ref: str, user: Person):
     # An underwriter cannot open held email, so the page says that something came in for the file in front of them.
     waiting = q("""select e.id, (e.received_at at time zone 'America/New_York')::date received_on, (select string_agg(filename, ', ' order by id) from documents where email_id=e.id and not (mime like 'image/%%' and size <= 100000)) files
         from emails e where verdict='held' and signals @> %s order by id""", [Jsonb([{"id": "repeat", "ref": ref}])]) if can["decide"] else []
-    return page(request, "case.html", user, **c, **extra, waiting=waiting, underwriters=uws, fit=fit, can=can, over=over, same=same, links=links, stops=stops, draft=draft, next=step)
+    checking = one("select 1 from emails where source='upload' and verdict='pending' and starts_with(subject, %s)", [f"[{ref}] "])  # added by hand, and the first check did not finish
+    return page(request, "case.html", user, **c, **extra, waiting=waiting, checking=checking, underwriters=uws, fit=fit, can=can, over=over, same=same, links=links, stops=stops, draft=draft, next=step)
 
 
 MEANS = {"quote": "The agents suggest Quote: it fits the guide.", "refer": "The agents suggest Refer: someone more senior may need to look at it.",
@@ -445,8 +446,17 @@ def do_reopen(request: Request, ref: str, user: Person, note: Text = ""):
 
 @app.post("/s/{ref}/files")
 def do_files(request: Request, ref: str, user: Person, note: Text = "", files: Annotated[list[UploadFile], File()] = []):
-    actions.add_files(user, ref, [(f.filename or "file", f.file.read()) for f in files if f.filename], note)
-    flash(request, "Added. It is checked first, then the agents read the whole submission again.")
+    m = pipeline.check_upload(actions.add_files(user, ref, [(f.filename or "file", f.file.read()) for f in files if f.filename], note))  # at once, so that the page that opens next shows it
+    joined = one("select s.ref from submissions s join emails e on e.submission_id=s.id where e.id=%s", [m["id"]])
+    if m["verdict"] == "held":
+        first = next((x["ref"] for x in m["signals"] if x["id"] == "repeat"), None)
+        flash(request, f"Not added to {ref}. The form is for another business, already here as {first}, so it is held as a repeat." if first else f"Not added to {ref} yet. It is held for a check first.", f"/held/{m['id']}")
+    elif joined and joined["ref"] != ref:
+        flash(request, f"Not added to {ref}. The form is for another business, so it opened its own submission, {joined['ref']}.")
+    elif joined:
+        flash(request, "Added. The agents are reading the whole submission again.")
+    else:
+        flash(request, "Saved. It is checked first, then the agents read the whole submission again.")
     return go(f"/s/{ref}")
 
 

@@ -188,13 +188,13 @@ def reopen(user: dict, ref: str, note: str):
         sync_policy(s["id"], "Under review")
 
 
-def add_files(user: dict, ref: str, files: list[tuple[str, bytes]], note: str):
-    """Files a person fetched themselves, for example from a link, or an answer typed in the note. They go through the same checks as any email."""
+def add_files(user: dict, ref: str, files: list[tuple[str, bytes]], note: str) -> int:
+    """Files a person fetched themselves, for example from a link, or an answer typed in the note. They go through the same checks as any email. -> the email they are saved as"""
     need(user, "assistant")
     s = _case(ref, "assistant", "waiting_broker")
     if not files and len(note.strip()) < 5:
         raise NotAllowed("Add at least one file, or write the broker's answer in the note.")
-    inbox.store(provider_id=f"upload:{uuid4()}", source="upload", from_name=user["name"], from_addr=s["broker_email"], subject=f"[{ref}] {'Files' if files else 'Note'} added by {user['name']}", body=note.strip() or "Files added by hand.", files=files, actor=user)
+    return inbox.store(provider_id=f"upload:{uuid4()}", source="upload", from_name=user["name"], from_addr=s["broker_email"], subject=f"[{ref}] {'Files' if files else 'Note'} added by {user['name']}", body=note.strip() or "Files added by hand.", files=files, actor=user) or 0
 
 
 def send_reference(user: dict, ref: str) -> dict:
