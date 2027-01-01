@@ -227,7 +227,7 @@ The tests use the real sample files, a real database and the real policy API. On
 |---|---|
 | `app/agents.py` | The four agents: instructions, tools, checked answers |
 | `app/pipeline.py` | Moves emails and submissions through each stage, safely restartable |
-| `app/phishing.py`, `app/rules.py` | Coded checks |
+| `app/phishing.py`, `app/rules.py`, `app/states.py` | Coded checks. `states.py` reads a US state however it is written |
 | `app/documents.py` | Reading files, checking quotes, finding hidden text |
 | `app/actions.py` | What people can do, with permission checks |
 | `app/schema.sql` | Tables, plus the rules the database itself enforces |
