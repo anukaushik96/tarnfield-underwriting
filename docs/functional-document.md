@@ -10,10 +10,10 @@ Brokers email insurance submissions for US commercial property and liability. Th
 
 | Role | Does | Cannot |
 |---|---|---|
-| Underwriting assistant | Reviews new files, corrects details, adds files, asks the broker, passes files on | Decide |
+| Underwriting assistant | Takes a case, reviews it, corrects details, adds files, asks the broker, passes files on | Decide |
 | Underwriter | Decides files passed to them, up to a personal limit of $10 million or $50 million | Decide above the limit |
 | Higher authority | Decides referred files, sees insights and records | |
-| Super user | Manages people, limits, the guide and samples; releases held email | Decide |
+| Super user | Manages people, limits, the guide and samples; releases held email; moves a case to another assistant | Decide |
 
 ## The journey of a submission
 
@@ -21,7 +21,7 @@ Brokers email insurance submissions for US commercial property and liability. Th
 2. **Reading.** The Reader agent pulls out the details, each with its page and exact words.
 3. **Analysis.** The Analyst agent runs the rules, looks up past policies and similar submissions, and recommends quote, decline, refer or ask the broker.
 4. **Review.** The Reviewer agent tries to prove the analysis wrong. A challenge sends it back once.
-5. **Assistant.** Settles open points, approves any message to the broker and passes the file to an underwriter.
+5. **Assistant.** Takes the case, settles open points, approves any message to the broker and passes the file to an underwriter.
 6. **Decision.** The underwriter decides with a written reason. Above their limit, they refer it.
 7. **Record.** The decision is saved and the policy system is updated.
 
@@ -29,6 +29,7 @@ Brokers email insurance submissions for US commercial property and liability. Th
 
 - A person makes every quote, decline and refer decision.
 - A quote cannot be approved while a serious point is open.
+- Only the assistant who has a case can work on it. The super user can move it, with a reason, and the record shows who took it and who moved it.
 - The person who refers a file cannot also decide it.
 - If two brokers send the same business, both files are paused until a person chooses. A file that has not been analysed yet waits for that choice first.
 - If one broker sends the same business again, the second email is held and gets no submission ID. An assistant downloads anything new and adds it to the first file. This also works without an application form, if the files, the subject or the message name the business. If only a scan names it, only the Reader can tell, so a person chooses between the two files instead.

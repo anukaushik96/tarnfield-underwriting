@@ -11,26 +11,28 @@ More to read: [functional document](docs/functional-document.md), [technical doc
 | Role | Email | Password | What this person sees |
 |---|---|---|---|
 | Underwriting assistant | `maya.okafor@tarnfield.example` | `quarry-harbor-338` | New submissions, held email, passing work on |
+| Second underwriting assistant | `nina.patel@tarnfield.example` | `cedar-lantern-614` | The same list as Maya, and who has each case |
 | Underwriter, up to $10 million | `tom.reyes@tarnfield.example` | `meadow-saddle-783` | Files passed to Tom |
 | Underwriter, up to $50 million | `elena.marsh@tarnfield.example` | `anchor-willow-229` | Files passed to Elena |
 | Higher authority | `victor.hale@tarnfield.example` | `lantern-falcon-899` | Referred files, insights, records, agent tests |
-| Super user | `sam.whitlock@tarnfield.example` | `granite-orchard-787` | People, limits, guide, samples. Cannot decide |
+| Super user | `sam.whitlock@tarnfield.example` | `granite-orchard-787` | People, limits, guide, samples, moving cases. Cannot decide |
 
-These are shared demo logins for made-up people, so they are public on purpose. Their passwords cannot be changed. The super user can add more people, each with a role, a password and, for underwriters, a limit.
+These are shared demo logins for made-up people, so they are public on purpose. Nina was added by the super user under **Admin**. The other five come with the app, and their passwords cannot be changed. The super user can add more people, each with a role, a password and, for underwriters, a limit.
 
 Tarnfield Commercial Insurance, its people, its brokers and every submission here are invented.
 
 ## Try it in five minutes
 
 1. The samples are normally loaded already. If the list is empty, sign in as **Sam Whitlock** (super user) and load them under **Admin**. They go through the real agents, so give them a few minutes. Keep a page open: the work runs while someone is signed in.
-2. Sign in as **Maya Okafor** (underwriting assistant). Open **Coppergate Properties**: the application and the schedule disagree by $3.7 million, and a request to the broker is drafted. Select any source to see it marked in the document.
+2. Sign in as **Maya Okafor** (underwriting assistant). Open **Coppergate Properties** and press **Take this case**. It stays with you, and other assistants can read it but not work on it. The application and the schedule disagree by $3.7 million, and a request to the broker is drafted. Select any source to see it marked in the document.
 3. Open **Held email** to see two phishing emails that no agent was allowed to open.
-4. Two brokers sent **Larkfield Precision Components**, so both files are paused. Open one, compare them side by side and choose which broker to work with. The other file is closed but stays on record.
+4. Two brokers sent **Larkfield Precision Components**, so both files are paused. Open one, take it, compare them side by side and choose which broker to work with. The other file is closed but stays on record.
 5. Open **Marlowe Tile Supply**: the application is a Word file, and the claims history was only shared as a Google Drive link. The agents say so instead of opening the link.
-6. Pass the **Larkfield** file you kept to **Tom Reyes** and **Delmont Cold Storage** to **Elena Marsh**. Sign in as each of them and decide. Delmont's $40.3 million is within Elena's limit, but the guide says cold storage must be referred, so she refers it to **Victor Hale**.
+6. Pass the **Larkfield** file you kept to **Tom Reyes**, then sign in as him and decide. In the live demo **Delmont Cold Storage** is already decided, as an example: its $40.3 million is within Elena Marsh's limit, but the guide says cold storage must be referred, so she referred it and **Victor Hale** decided.
 7. As Victor, look at **Records** and **Insights**. Insights links to the **Agent tests** and the **Policy system** stand-in.
 8. Open **Brightwater Millwork**. The name is new, but the tax ID belongs to a business Tarnfield declined in 2024 under another name, and the new loss runs leave out a fire we already know about. **Business history** shows everything in one place.
 9. Open **Copper Lantern Taverns**. Nothing in it is excluded, but the guide refers bars that earn more than 30% from alcohol. **Guide** lists every clause.
+10. Sign in as **Sam Whitlock**, open a case that Maya took and move it to **Nina Patel**. Sam has to say why, and the record keeps it.
 
 ## How it works
 
@@ -66,7 +68,9 @@ Adding up values, dates, limits, exclusions and authority is plain code (`app/ru
 | | Assistant | Underwriter | Higher authority | Super user |
 |---|---|---|---|---|
 | Read a submission and its record | yes | yes | yes | yes |
-| Correct details, add files, ask the broker, pass on | yes | | | |
+| Correct details, add files, ask the broker, pass on | on their own cases | | | |
+| Take a case | yes, if nobody has it | | | |
+| Move a case to another assistant | | | | yes, with a reason |
 | Choose between two submissions for the same business | yes | on their own files | on referred files | |
 | Open a closed submission again | yes | | | |
 | Decide | | up to a personal limit | referred files only | **never** |
@@ -187,14 +191,15 @@ Please challenge these. They are the decisions I would confirm with the client f
 29. Pictures inside a Word file are counted but not read. If a Word file is only a scan, the app asks for the original.
 30. Requests for cover starting within 90 days of each other count as the same request. Files whose cover starts within 14 days are marked in the work list. Both numbers are mine.
 31. The work list is ordered by the date the broker needs an answer, or by the cover start if they gave no date. Long lists show 25 rows at a time, or fewer for finished work, with the full count on top.
+32. Tarnfield has nine assistants, and they share one list. An assistant takes a case by hand, and it stays with them, so the person it is assigned to is always the person who did the work. I chose this over assigning cases automatically, because those get stuck when someone is on leave. It costs one click for each case. If someone is away, the super user moves the case and writes why. In real use a team lead would do that.
 
 **About business history and types of business**
 
-32. A federal tax ID identifies one business. A group with several companies has several, and the app does not know they belong together.
-33. If the file gives no tax ID, histories are never merged on the name alone. A person can link them.
-34. What Tarnfield knew before this app (two businesses, with past policies, a decline and past claims) is sample data. Real use would import it from the policy and claims systems.
-35. Two reports of a claim within seven days of each other are the same claim.
-36. A type of business is recognised from words in the class code and the description. If nothing matches, an underwriter has to judge it.
+33. A federal tax ID identifies one business. A group with several companies has several, and the app does not know they belong together.
+34. If the file gives no tax ID, histories are never merged on the name alone. A person can link them.
+35. What Tarnfield knew before this app (two businesses, with past policies, a decline and past claims) is sample data. Real use would import it from the policy and claims systems.
+36. Two reports of a claim within seven days of each other are the same claim.
+37. A type of business is recognised from words in the class code and the description. If nothing matches, an underwriter has to judge it.
 
 ## What I would do next
 
@@ -295,6 +300,7 @@ erDiagram
     int email_id FK
     int business_id FK
     int owner_id FK
+    int claimed_by FK
     int guide_version FK
     text status
     text stage
