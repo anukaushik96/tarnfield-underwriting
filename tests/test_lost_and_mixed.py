@@ -804,3 +804,26 @@ def test_loading_a_sample_again_says_that_it_is_held(world):
     assert "1 of them will be held" in page and "the rest" in page
     assert "will be held as repeats" in load_again("01-clean-manufacturer", "04-excluded-operations")
     assert must("select count(*) n from submissions")["n"] == 2 and must("select count(*) n from emails where verdict='held'")["n"] == 4
+
+
+@pytest.mark.parametrize("who,status", [("Tom", "underwriter"), ("Victor", "referred")])
+def test_whoever_decides_is_told_that_another_email_is_held(world, who, status):
+    mail("a", "New submission", files=[APPLICATION])
+    run_all()
+    first = must("select * from submissions")
+    q("update submissions set status=%s, owner_id=%s", [status, person("Tom")["id"]])
+    told = "The broker sent another email about this business"
+    boss, page = signed_in(who), f"/s/{first['ref']}"
+    assert told not in boss.get(page).text
+    e = mail("b", "More files", files=[LOSS_RUNS, ("image001.png", PICTURE)])
+    mail("other", "New submission", files=[APPLICATION], sender="jo@caldwellrisk.com")
+    run_all()
+    text = boss.get(page).text
+    assert held_ref(e) == first["ref"] and text.count(told) == 1 and "with loss_runs.pdf." in text and "image001.png" not in text and "choose Return" in text
+    assert told not in signed_in("Maya").get(page).text and told not in signed_in("Sam").get(page).text  # they have Held email
+    actions.decide(person(who), first["ref"], "return", "Please add the loss runs that came in")
+    actions.add_files(person("Maya"), first["ref"], [LOSS_RUNS], "From the second email")
+    actions.reject(person("Maya"), e, "The loss runs are in the file now")
+    run_all()
+    q("update submissions set status=%s where id=%s", [status, first["id"]])
+    assert told not in boss.get(page).text and "loss_runs.pdf" in boss.get(page).text

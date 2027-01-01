@@ -27,6 +27,7 @@
 {% if next %}
 <section class="next{% if next.main in ('choose', 'decide') %} choosing{% endif %}" id="next" aria-label="Next action">
   <p><b>{{ next.text }}</b><small>{{ next.why }}</small></p>
+  {% for m in waiting %}<p class="notice waiting"><b>The broker sent another email about this business on {{ m.received_on.strftime('%-d %b %Y') }}{% if m.files %}, with {{ m.files }}{% endif %}.</b> It is not part of this file yet. If you need it, choose Return and the assistant can add it.</p>{% endfor %}
   {% if next.main == 'choose' %}{% set me = same|selectattr('relation', 'equalto', 'this')|first %}{% for r in next.pair %}
   <form method="post" action="/s/{{ s.ref }}/choose"><input type="hidden" name="other" value="{{ r.ref }}">
     <fieldset class="choices brokers"><legend class="sr">{{ 'Broker' if r.other_broker else 'File' }} to keep</legend>

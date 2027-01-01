@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Annotated, Any
 from uuid import uuid4
 
+from psycopg.types.json import Jsonb
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -307,7 +308,10 @@ def submission(request: Request, ref: str, user: Person):
     stops = [f for f in c["findings"] if f["severity"] == "stop" and not f["resolved_at"]]
     draft = next((r for r in reversed(c["requests"]) if r["status"] == "draft"), None)
     step = next_step(user, c, can, over, same, links, stops, draft)
-    return page(request, "case.html", user, **c, **extra, underwriters=uws, fit=fit, can=can, over=over, same=same, links=links, stops=stops, draft=draft, next=step)
+    # An underwriter cannot open held email, so the page says that something came in for the file in front of them.
+    waiting = q("""select e.id, (e.received_at at time zone 'America/New_York')::date received_on, (select string_agg(filename, ', ' order by id) from documents where email_id=e.id and not (mime like 'image/%%' and size <= 100000)) files
+        from emails e where verdict='held' and signals @> %s order by id""", [Jsonb([{"id": "repeat", "ref": ref}])]) if can["decide"] else []
+    return page(request, "case.html", user, **c, **extra, waiting=waiting, underwriters=uws, fit=fit, can=can, over=over, same=same, links=links, stops=stops, draft=draft, next=step)
 
 
 MEANS = {"quote": "The agents suggest Quote: it fits the guide.", "refer": "The agents suggest Refer: someone more senior may need to look at it.",
