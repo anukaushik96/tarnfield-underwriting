@@ -20,37 +20,52 @@
     {% if s.need_by %}<div><dt>Needed by</dt><dd>{{ s.need_by }}</dd></div>{% endif %}
     {% if s.effective %}<div><dt>Cover starts</dt><dd>{{ s.effective }}</dd></div>{% endif %}
     {% if business %}<div><dt>Business history</dt><dd><a href="/business/{{ business.id }}">Everything under this tax ID</a></dd></div>{% endif %}
-    {% if s.policy_sync %}<div><dt>Policy system</dt><dd>{% if s.policy_sync.ok %}Record {{ s.policy_sync.record_no }}: {{ s.policy_sync.status }}{% else %}<span class="warn">Not updated</span> <form method="post" action="/s/{{ s.ref }}/policy" class="inline"><button class="quiet">Send again</button></form>{% endif %}</dd></div>{% endif %}
+    {% if s.policy_sync and not s.policy_sync.ok %}<div><dt>Policy system</dt><dd><span class="warn">Not updated</span> <form method="post" action="/s/{{ s.ref }}/policy" class="inline"><button class="quiet">Send again</button></form></dd></div>{% endif %}
   </dl>
 </header>
 
 {% if next %}
-<section class="next" id="next" aria-label="Next action">
+<section class="next{% if next.main in ('choose', 'decide') %} choosing{% endif %}" id="next" aria-label="Next action">
   <p><b>{{ next.text }}</b><small>{{ next.why }}</small></p>
-  {% if can.choose %}<div class="acts">
-  {% if next.main == 'choose' %}<a class="button primary" href="#same">Compare and choose</a>{% endif %}
-  {% for k, label in next.actions %}<button type="button" data-open="{{ k }}" aria-expanded="false" aria-controls="do-{{ k }}"{% if next.main == k %} class="primary"{% endif %}>{{ label }}</button>{% endfor %}
-  {% if stops and next.main != 'choose' %}<a class="button" href="#findings">See open points</a>{% endif %}
+  {% if next.main == 'choose' %}{% set me = same|selectattr('relation', 'equalto', 'this')|first %}{% for r in next.pair %}
+  <form method="post" action="/s/{{ s.ref }}/choose"><input type="hidden" name="other" value="{{ r.ref }}">
+    <fieldset class="choices brokers"><legend class="sr">Broker to keep</legend>
+    {% for x in [me, r] %}<label><input type="radio" name="keep" value="{{ x.ref }}" required><span><b>{{ x.broker_name or x.broker_email }}</b><small>{{ x.broker_email.split('@')[-1] }}</small>
+      <small>{{ x.ref }}{% if x.ref == s.ref %}, this file{% else %}, <a href="/s/{{ x.ref }}">open</a>{% endif %}. Received {{ x.received_at|ago }}</small>
+      <small>{{ x.tiv|money if x.tiv is not none else 'Value unknown' }}. {{ (x.claims ~ ' claim' ~ ('' if x.claims == 1 else 's')) if x.has_loss_runs else 'No loss runs' }}. Cover from {{ x.effective or 'an unknown date' }}</small></span></label>{% endfor %}</fieldset>
+    <label>How do you know?<input name="note" required minlength="10" placeholder="For example: signed letter from the business"></label>
+    <button class="primary">Keep the chosen broker, close the other file</button>
+    <p class="hint">The closed file stays on record and can be opened again. Neither broker is told about the other.</p>
+  </form>{% endfor %}{% endif %}
+  {% if can.choose and next.main != 'decide' %}<div class="acts">
+  {% for k, label in next.actions if not (k == 'decide' and next.main == 'decide') %}<button type="button" data-open="{{ k }}" aria-expanded="false" aria-controls="do-{{ k }}"{% if next.main == k %} class="primary"{% elif next.main == 'choose' %} class="quiet"{% endif %}>{{ label }}</button>{% endfor %}
   </div>{% endif %}
 
   {% if can.decide %}
-  <form method="post" action="/s/{{ s.ref }}/decide" id="do-decide" hidden>
+  <form method="post" action="/s/{{ s.ref }}/decide" id="do-decide"{% if next.main != 'decide' %} hidden{% endif %}>
     {% if over %}<p class="notice">Insured value is {{ s.tiv|money if s.tiv is not none else 'unknown' }}. Your limit is {{ user.tiv_limit|money }}. You can refer this or return it.</p>{% endif %}
-    <fieldset class="choices"><legend class="sr">Decision</legend>
+    <fieldset class="choices brokers"><legend class="sr">Decision</legend>
     {% for k, t, h in [('quote', 'Approve to quote', 'Pricing happens in your own tools'), ('decline', 'Decline', 'Outside what we write'), ('refer', 'Refer', 'To higher authority'), ('return', 'Return', 'To the assistant, with a question')] %}
     {% if not (k == 'refer' and user.role == 'authority') %}<label><input type="radio" name="outcome" value="{{ k }}" required{% if over and k in ('quote', 'decline') %} disabled{% endif %}><span><b>{{ t }}</b><small>{{ h }}</small></span></label>{% endif %}
     {% endfor %}</fieldset>
+    <div class="then">
     <label>Why? This becomes part of the permanent record.<textarea name="reason" rows="3" required minlength="15"></textarea></label>
     {% if stops %}<p class="hint">To approve a quote, first settle: {{ stops|map(attribute='title')|join('; ') }}.</p>{% endif %}
     <button class="primary">Record decision</button>
+    </div>
   </form>
   {% endif %}
 
   {% if can.assistant %}
   {% if s.status == 'assistant' %}
   <form method="post" action="/s/{{ s.ref }}/ask" id="do-ask" hidden><p class="hint">Goes only to {{ s.broker_email }}. Nothing is sent until you press the button.</p>
-    <label>Subject<input name="subject" required value="{{ draft.draft_subject if draft else '[' ~ s.ref ~ '] ' ~ s.insured ~ ': more information needed' }}"></label>
-    <label>Message<textarea name="body" rows="10" required minlength="20">{{ draft.draft_body if draft else '' }}</textarea></label>
+    <label>Subject<input name="subject" required value="{{ '[' ~ s.ref ~ '] ' ~ s.insured ~ ': signed letter needed' if next.main == 'choose' else draft.draft_subject if draft else '[' ~ s.ref ~ '] ' ~ s.insured ~ ': more information needed' }}"></label>
+    <label>Message<textarea name="body" rows="10" required minlength="20">{% if next.main == 'choose' %}Hello {{ s.broker_name or '' }},
+
+Please send us a letter, signed by {{ s.insured }}, that names your firm as its broker for this request. We can go further once we have it.
+
+Thank you.
+Submissions team, Tarnfield Commercial Insurance{% else %}{{ draft.draft_body if draft else '' }}{% endif %}</textarea></label>
     <button class="primary">Approve and send</button></form>
   {% endif %}
   <form method="post" action="/s/{{ s.ref }}/hand-over" id="do-pass" hidden>
@@ -76,7 +91,7 @@
 <section class="decided {{ d.outcome }}"><h2>{{ {'quote':'Approved to quote','decline':'Declined','refer':'Referred to higher authority','return':'Returned to the assistant'}[d.outcome] }}</h2><p>{{ d.reason }}</p><small>{{ d.name }}, {{ d.created_at|when }}{% if d.agreed is not none %}. {{ 'Same as' if d.agreed else 'Different from' }} the agents' recommendation{% endif %}.</small></section>
 {% endif %}{% endfor %}
 
-{% if rec and s.status != 'preparing' %}
+{% if rec and s.status != 'preparing' and s.stage != 'hold' %}
 <section class="brief">
   <h2>What the agents think <span class="tag {{ rec.outcome }}">{{ OUTCOME[rec.outcome] }}</span></h2>
   {% if changed_since %}<p class="notice">Details were corrected after this was written. {% if can.assistant %}<form method="post" action="/s/{{ s.ref }}/rerun" class="inline"><button class="quiet">Run the analysis again</button></form>{% endif %}</p>{% endif %}
@@ -91,58 +106,47 @@
 
 {% if maybe and s.status != 'preparing' %}<section><h2>Is this a business we know?</h2>{% for b in maybe %}<div class="notice">The file gives no tax ID, so nothing was matched. The name is the same as <a href="/business/{{ b.id }}">{{ b.name }}</a>.{% if user.role != 'super' %}<details class="act"><summary>It is the same business</summary><form method="post" action="/s/{{ s.ref }}/business"><input type="hidden" name="business_id" value="{{ b.id }}"><label>How do you know?<textarea name="note" rows="2" required minlength="10"></textarea></label><button>Add to its history</button></form></details>{% endif %}</div>{% endfor %}</section>{% endif %}
 
-{% if same and s.status != 'preparing' %}
+{% if same and s.status != 'preparing' and not (next and next.main == 'choose') %}
 <section id="same">
-  <h2>Same business, other submissions</h2>
-  <div class="scroll"><table class="list small"><thead><tr><th>Submission</th><th>Broker</th><th>Cover starts</th><th class="num">Insured value</th><th>Claims</th><th>Still to settle</th><th>Where it is</th></tr></thead><tbody>
-  {% for r in same %}<tr{% if r.relation == 'this' %} class="this"{% endif %}><td>{% if r.relation == 'this' %}<b>{{ r.ref }}</b><small>This one</small>{% else %}<a href="/s/{{ r.ref }}">{{ r.ref }}</a><small>{{ r.why|capitalize }}</small>{% endif %}</td>
-  <td>{{ r.broker_name or r.broker_email }}<small>{{ r.broker_email.split('@')[-1] }}, {{ r.received_at|ago }}</small></td><td class="day">{{ r.effective or '–' }}</td><td class="num">{{ r.tiv|money if r.tiv is not none else '–' }}</td>
-  <td>{{ r.claims if r.has_loss_runs else 'No loss runs' }}</td><td>{% if r.status == 'preparing' %}Still reading{% else %}{{ r.open|join('; ') or 'Nothing' }}{% endif %}</td>
-  <td>{{ STATUS[r.status] }}{% if r.relation in ('decided', 'returning') and r.reason %}<small>{{ r.reason }}</small>{% elif r.relation == 'returning' %}<small>Earlier request</small>{% endif %}</td></tr>{% endfor %}
-  </tbody></table></div>
-  {% if can.choose %}{% for r in same if r.relation == 'duplicate' and r.sure and r.status != 'preparing' %}
-  <form method="post" action="/s/{{ s.ref }}/choose" class="choose"><input type="hidden" name="other" value="{{ r.ref }}">
-    <h3>Which one do we work with?</h3>
-    <p class="hint">The business chooses its broker, so a complete file does not win by itself. If it is unclear, ask for a signed letter. The other submission is closed but stays on record, and neither broker is told about the other.</p>
-    <fieldset class="choices two"><legend class="sr">Submission to keep</legend>
-    <label><input type="radio" name="keep" value="{{ s.ref }}" required><span><b>{{ s.broker_name or s.broker_email }}</b><small>{{ s.ref }}, this one</small></span></label>
-    <label><input type="radio" name="keep" value="{{ r.ref }}"><span><b>{{ r.broker_name or r.broker_email }}</b><small>{{ r.ref }}</small></span></label></fieldset>
-    <label>How do you know?<textarea name="note" rows="2" required minlength="10"></textarea></label>
-    <button class="primary">Keep the chosen one, close the other</button>
-  </form>{% endfor %}{% endif %}
+  <h2>Other files for this business</h2>
+  <ul class="plain">{% for r in same if r.relation != 'this' %}<li><a href="/s/{{ r.ref }}">{{ r.ref }}</a> from {{ r.broker_name or r.broker_email }}: {{ STATUS[r.status]|lower }}{% if r.relation in ('decided', 'returning') and r.reason %}. {{ r.reason }}{% endif %}</li>{% endfor %}</ul>
 </section>
 {% endif %}
 
 {% if s.status != 'preparing' %}
-<section id="findings">
-  <h2>Points to settle <span class="n">{{ findings|rejectattr('resolved_at')|list|length }}</span></h2>
-  {% if not findings %}<p class="empty">None raised.</p>{% endif %}
-  <ul class="findings">{% for f in findings %}
+{% macro finding(f) %}
   <li class="{{ f.severity }}{{ ' settled' if f.resolved_at }}">
     <div><b>{{ f.title }}</b> <span class="cite">{% if f.clause and f.clause in clauses %}<span class="clause" title="{{ clauses[f.clause].title }}: {{ clauses[f.clause].text }}">{{ f.clause }}</span>{% endif %}<span class="soft">{{ {'rule':'Coded rule','analyst':'Analyst agent','reviewer':'Reviewer agent','security':'Security check'}[f.source] }}</span></span>
     <p>{{ f.detail }}</p>{% for e in f.evidence %}{{ src(e) }}{% endfor %}
     {% if f.resolved_at %}<p class="soft">Settled by {{ who[f.resolved_by] }}: {{ f.resolution }}</p>{% endif %}</div>
-    {% if not f.resolved_at and f.source == 'rule' and f.title.startswith('Same business as') and can.choose %}<p class="act"><a href="#same">Compare them and choose one</a></p>{% elif not f.resolved_at and (can.assistant or can.decide) %}<details class="act"><summary>Settle</summary><form method="post" action="/s/{{ s.ref }}/settle"><input type="hidden" name="finding_id" value="{{ f.id }}"><label>How was it settled?<textarea name="note" rows="2" required minlength="5"></textarea></label><button>Save</button></form></details>{% endif %}
-  </li>{% endfor %}</ul>
+    {% if not f.resolved_at and f.source == 'rule' and f.title.startswith('Same business as') and can.choose %}<p class="act"><a href="#next">Choose a broker at the top</a></p>{% elif not f.resolved_at and f.severity != 'note' and (can.assistant or can.decide) %}<details class="act"><summary>Settle</summary><form method="post" action="/s/{{ s.ref }}/settle"><input type="hidden" name="finding_id" value="{{ f.id }}"><label>How was it settled?<textarea name="note" rows="2" required minlength="5"></textarea></label><button>Save</button></form></details>{% endif %}
+  </li>{% endmacro %}
+{% set todo = findings|rejectattr('severity', 'equalto', 'note')|list %}{% set notes = findings|selectattr('severity', 'equalto', 'note')|list %}
+<section id="findings">
+  <h2>Points to settle <span class="n">{{ todo|rejectattr('resolved_at')|list|length }}</span></h2>
+  {% if todo %}<ul class="findings">{% for f in todo %}{{ finding(f) }}{% endfor %}</ul>{% else %}<p class="empty">Nothing to settle.</p>{% endif %}
+  {% if notes %}<details class="fold"><summary>{{ notes|length }} note{{ '' if notes|length == 1 else 's' }}, nothing to do</summary><ul class="findings">{% for f in notes %}{{ finding(f) }}{% endfor %}</ul></details>{% endif %}
 </section>
 
-<section id="details">
-  <h2>Details from the documents</h2>
-  <p class="hint">Select a source to see it in the document.</p>
-  <table class="values"><tbody>
-  {% for k, label in FIELDS.items() %}{% set v = values.get(k) %}{% if v or can.assistant and k == 'total_insured_value' %}
+{% macro detail(k, label, v) %}
   <tr class="{{ v.check_result if v else 'none' }}{% if k in ('need_by', 'tax_id') %} optional{% endif %}"><th scope="row">{{ label.split(' (')[0].split(', as ')[0].split(', in ')[0].split(', only')[0] }}</th>
   <td>{% if v and v.value %}{{ k|show(v.value) }}{% elif v and k in ('need_by', 'tax_id') %}<span class="soft">Not given</span>{% elif v %}<span class="warn">Not found</span>{% if v.note %} <small>{{ v.note }}</small>{% endif %}{% else %}<span class="soft">{{ s.tiv|money if s.tiv is not none else 'Unknown' }}, from the schedule or application</span>{% endif %}
   {% if v and v.check_result == 'person' %}<small>Corrected by {{ who[v.set_by] }}: {{ v.note }}</small>{% endif %}</td>
-  <td class="check">{% if v and v.value %}{{ src(v) }}{% if v.check_result != 'verified' %}<small class="{{ 'warn' if v.check_result == 'unverified' else 'soft' }}">{{ CHECK[v.check_result] }}</small>{% endif %}{% endif %}</td>
+  <td class="check">{% if v and v.value %}{{ src(v, 'Source') }}{% if v.check_result != 'verified' %}<small class="{{ 'warn' if v.check_result == 'unverified' else 'soft' }}">{{ CHECK[v.check_result] }}</small>{% endif %}{% endif %}</td>
   <td>{% if can.assistant %}<details class="act"><summary>Correct</summary><form method="post" action="/s/{{ s.ref }}/correct"><input type="hidden" name="field" value="{{ k }}"><label>Right value<input name="value" required value="{{ v.value if v and v.value else '' }}"></label><label>Where did you find it?<input name="note" required minlength="5"></label><button>Save</button></form></details>{% endif %}</td></tr>
-  {% endif %}{% endfor %}
-  </tbody></table>
+{% endmacro %}
+{% set ns = namespace(look=[], rest=[]) %}{% for k in FIELDS %}{% set v = values.get(k) %}{% if v and (v.check_result == 'unverified' or v.check_result == 'missing' and k not in ('need_by', 'tax_id')) %}{% set ns.look = ns.look + [k] %}{% elif v or can.assistant and k == 'total_insured_value' %}{% set ns.rest = ns.rest + [k] %}{% endif %}{% endfor %}
+{% set scans = values.values()|selectattr('check_result', 'equalto', 'image')|list|length %}
+<section id="details">
+  <h2>Details from the documents</h2>
+  {% if ns.look %}<p class="hint">{{ ns.look|length }} to check by hand.</p><table class="values"><tbody>{% for k in ns.look %}{{ detail(k, FIELDS[k], values.get(k)) }}{% endfor %}</tbody></table>{% endif %}
+  <details class="fold"{% if scans %} open{% endif %}><summary>{% if scans %}{{ scans }} read from a scan: compare them by eye{% else %}All other details, matched to the documents{% endif %}</summary>
+  <table class="values"><tbody>{% for k in ns.rest %}{{ detail(k, FIELDS[k], values.get(k)) }}{% endfor %}</tbody></table></details>
 </section>
 
 <section><h2>Locations <span class="n">{{ locations|length }}</span></h2>
-{% if locations %}<div class="scroll"><table class="list small"><thead><tr><th>Address</th><th>Building</th><th>Sprinklers</th><th class="num">Building</th><th class="num">Contents</th><th class="num">Other</th><th class="num">Total</th><th></th></tr></thead><tbody>
-{% for l in locations %}<tr><td>{{ l.address or '–' }}<small>{{ l.occupancy or '' }}</small></td><td>{{ l.construction or '–' }}<small>{{ l.year_built or '' }}</small></td><td>{{ 'Yes' if l.sprinklered else 'No' if l.sprinklered is sameas false else '–' }}</td><td class="num">{{ l.building_value|money if l.building_value is not none else '–' }}</td><td class="num">{{ l.contents_value|money if l.contents_value is not none else '–' }}</td><td class="num">{{ l.other_value|money if l.other_value is not none else '–' }}</td><td class="num"><b>{{ loc_value(l)|money }}</b></td><td>{{ src(l, 'Source') }}{% if l.check_result == 'unverified' %}<small class="warn">Not matched</small>{% endif %}</td></tr>{% endfor %}
+{% if locations %}<div class="scroll"><table class="list small"><thead><tr><th>Address</th><th>Building</th><th class="num">Insured value</th><th></th></tr></thead><tbody>
+{% for l in locations %}<tr><td>{{ l.address or '–' }}<small>{{ l.occupancy or '' }}</small></td><td>{{ l.construction or '–' }}{% if l.year_built %}, {{ l.year_built }}{% endif %}<small>{{ 'Sprinklers' if l.sprinklered else 'No sprinklers' if l.sprinklered is sameas false else 'Sprinklers not stated' }}</small></td><td class="num" title="Building {{ l.building_value|money if l.building_value is not none else '–' }}, contents {{ l.contents_value|money if l.contents_value is not none else '–' }}, other {{ l.other_value|money if l.other_value is not none else '–' }}"><b>{{ loc_value(l)|money }}</b></td><td>{{ src(l, 'Source') }}{% if l.check_result == 'unverified' %}<small class="warn">Not matched</small>{% endif %}</td></tr>{% endfor %}
 </tbody></table></div>{% else %}<p class="empty">No schedule was read.</p>{% endif %}</section>
 
 <section><h2>Claims <span class="n">{{ claims|length }}</span></h2>
@@ -153,9 +157,9 @@
 {% if requests|rejectattr('status', 'equalto', 'draft')|rejectattr('status', 'equalto', 'dropped')|list %}<section><h2>Requests to the broker</h2>{% for r in requests if r.status in ('sent', 'replied') %}<details class="big"><summary>{{ r.final_subject }} <span class="soft">{{ r.sent_at|when }}{% if r.status == 'replied' %}, answered{% endif %}</span></summary><p class="pre">{{ r.final_body }}</p><p class="soft">Approved by {{ who[r.approved_by] }}. {{ r.delivery.note if r.delivery }}</p></details>{% endfor %}</section>{% endif %}
 {% endif %}
 
-<section><h2>History</h2>
+<section><details class="fold"><summary>History</summary>
 <ol class="history">{% for e in events %}<li><time>{{ e.at|when }}</time><span><b>{{ e.actor }}</b> {{ e.action[0]|lower ~ e.action[1:] }}{% if e.detail.reason %}: {{ e.detail.reason }}{% elif e.detail.why %}: {{ e.detail.why }}{% elif e.detail.field %}: {{ e.detail.field|replace('_', ' ') }} from “{{ e.detail['from'] or 'nothing' }}” to “{{ e.detail.to }}”{% endif %}</span></li>{% endfor %}</ol>
-<p><a href="/s/{{ s.ref }}/record">Full record, with every agent step</a></p></section>
+<p><a href="/s/{{ s.ref }}/record">Full record, with every agent step</a></p></details></section>
 </div>
 
 <aside class="right" aria-label="Documents">

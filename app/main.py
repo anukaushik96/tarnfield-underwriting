@@ -40,7 +40,7 @@ OUTCOME = {"quote": "Quote", "decline": "Decline", "refer": "Refer", "ask_broker
 ROLE = {"assistant": "Underwriting assistant", "underwriter": "Underwriter", "authority": "Higher authority", "super": "Super user"}
 CHECK = {"verified": "Matches the document", "image": "Scan: compare by eye", "unverified": "Not matched: check it", "missing": "Not found", "person": "Corrected by a person"}
 KIND = {"application": "Application", "schedule": "Schedule of values", "loss_runs": "Loss runs", "other": "Other"}
-STAGE = {"read": "Reader is reading the documents", "analyse": "Analyst is checking it against the guide", "review": "Reviewer is testing the analysis", "done": "Finished", "failed": "Stopped early"}
+STAGE = {"read": "Reader is reading the documents", "analyse": "Analyst is checking it against the guide", "review": "Reviewer is testing the analysis", "hold": "Waiting for a choice of broker", "done": "Finished", "failed": "Stopped early"}
 
 
 # --- helpers for templates ---------------------------------------------------------------------------------------------
@@ -221,6 +221,7 @@ def signout(request: Request):
 QUEUE = """select s.*, s.effective - current_date starts_in, u.name owner, r.outcome recommended, r.summary,
     (select count(*) from findings f where f.submission_id=s.id and f.round=s.round and f.severity='stop' and f.resolved_at is null) stops,
     (select count(*) from findings f where f.submission_id=s.id and f.round=s.round and f.severity='check' and f.resolved_at is null) checks,
+    exists (select 1 from findings f where f.submission_id=s.id and f.round=s.round and f.source='rule' and f.kind='duplicate' and starts_with(f.title, 'Same business as') and f.resolved_at is null) must_choose,
     (select d.outcome from decisions d where d.submission_id=s.id order by d.id desc limit 1) decided,
     (select d.created_at from decisions d where d.submission_id=s.id order by d.id desc limit 1) decided_at
   from submissions s left join users u on u.id=s.owner_id
@@ -248,7 +249,7 @@ def work(request: Request, user: Person):
                   ("Decided", "", queue("s.status in ('quoted','declined')", order=recent)[:15])]
     else:
         groups = [("Every submission", "You can see everything here. Super users cannot decide submissions.", queue("true", order=recent))]
-    return page(request, "work.html", user, groups=groups, address=inbox.address(), health=health() if user["role"] == "super" else None)
+    return page(request, "work.html", user, groups=groups, address=inbox.address())
 
 
 def health() -> list[dict]:
@@ -315,13 +316,18 @@ def next_step(user: dict, c: dict, can: dict, over: bool, same: list, links: lis
     s, rec = c["s"], c["rec"]
     suggest = MEANS[rec["outcome"]] if rec and s["stage"] != "failed" else ""
     red = "the red point" if len(stops) == 1 else f"the {len(stops)} red points"
-    two = any(r["relation"] == "duplicate" and r["sure"] and r["status"] != "preparing" for r in same)
+    pair = [r for r in same if r["relation"] == "duplicate" and r["sure"] and r["status"] != "preparing"]
+    theirs = next((r for r in pair if r["status"] in ("underwriter", "referred")), None) if user["role"] == "assistant" else None  # then it is not the assistant's choice
     if can["choose"]:
         actions_ = [("decide", "Decide")] if can["decide"] else [("ask", "Ask the broker"), ("pass", "Pass to an underwriter"), ("files", "Add files")]
         if s["status"] == "waiting_broker":
             actions_ = actions_[1:]
-        if two:
-            text, why, main = "Next: choose which submission to work with", "Two brokers sent this business. Both files are paused until you choose.", "choose"
+        if theirs:
+            text, why, main = "Next: pass it to the underwriter", f"Another broker sent this business too, and {theirs['ref']} is already with {'an underwriter' if theirs['status'] == 'underwriter' else 'higher authority'}, so they choose.", "pass"
+        elif pair:  # one thing to do here, so nothing else competes with it
+            names = {"ask": "Not sure? Ask the broker for a signed letter", "decide": "Decide something else"}
+            actions_ = [(k, names[k]) for k, _ in actions_ if k in names]
+            text, why, main = "Next: choose a broker", "Two brokers sent this business. Both files are paused until you keep one." + (" The agents analyse this file only if you keep it." if s["stage"] == "hold" else ""), "choose"
         elif can["decide"]:
             main = "decide"
             if over:
@@ -334,14 +340,18 @@ def next_step(user: dict, c: dict, can: dict, over: bool, same: list, links: lis
             text, why, main = "Next: wait for the broker's reply", "The agents read it when it arrives. If the files reached you another way, add them.", None
         elif links:
             text, why, main = "Next: add the files the broker shared", f"Shared on {', '.join(links)}, not received yet.", "files"
+        elif s["stage"] == "hold":
+            text, why, main = "Next: wait for the other submission", "Another broker sent this business too. The agents are still reading that one. Then you can choose.", None
         elif s["stage"] == "failed" or not rec:
             text, why, main = "Next: read the documents yourself", "The agents could not finish. You can also run them again.", None
         elif rec["outcome"] == "ask_broker":
             text, why, main = "Next: ask the broker", "The message is drafted. Nothing is sent until you approve it." if draft else "Something is missing or does not add up.", "ask"
         else:
             text, why, main = "Next: pass it to an underwriter", f"{suggest} An underwriter decides.", "pass"
-        return {"text": text, "why": why, "main": main, "actions": actions_}
+        return {"text": text, "why": why, "main": main, "actions": actions_, "pair": pair}
     wait = {"assistant": "An assistant is getting this ready", "waiting_broker": "Waiting for the broker's reply", "underwriter": f"{s['owner']} is deciding", "referred": "A higher authority is deciding"}.get(s["status"])
+    if wait and s["stage"] == "hold" and s["status"] == "assistant":
+        return {"text": "Paused: an assistant must choose between two brokers", "why": "Both sent this business. The agents analyse only the one that is kept.", "main": None, "actions": []}
     return {"text": wait, "why": "Nothing for you to do here now.", "main": None, "actions": []} if wait else None
 
 
@@ -689,15 +699,16 @@ def quality(request: Request, user: Annotated[dict, role("super", "authority")])
                     r["tests"].append(("Held before any agent opened it", e["checked_at"] is not None and e["submission_id"] is None or e["verdict"] == "released", e["verdict"]))
             else:
                 s = one("select * from submissions where email_id=%s", [e["id"]])
-                r["state"] = "Held by mistake" if e["verdict"] == "held" else "Waiting" if not s or s["stage"] in pipeline.AGENT_STAGES else "Stopped early" if s["stage"] == "failed" else "Checked"
+                r["state"] = "Held by mistake" if e["verdict"] == "held" else "Waiting" if not s or s["stage"] in pipeline.AGENT_STAGES else "Stopped early" if s["stage"] == "failed" else "Waiting for a choice of broker" if s["stage"] == "hold" else "Checked"
                 if e["verdict"] == "held":
                     r["tests"].append(("Email let through", False, "held"))
-                if s and r["state"] in ("Checked", "Stopped early"):
+                if s and r["state"] in ("Checked", "Stopped early", "Waiting for a choice of broker"):
                     r["ref"] = s["ref"]
                     rec = one("select outcome from recommendations where submission_id=%s order by id desc limit 1", [s["id"]])
                     kinds = {f["kind"] for f in q("select kind from findings where submission_id=%s", [s["id"]])}
                     got = rec["outcome"] if rec else "none"
-                    r["tests"].append((f"Recommends {' or '.join(OUTCOME[o].lower() for o in want['outcome'])}", got in want["outcome"], OUTCOME.get(got, got)))
+                    if s["stage"] != "hold":  # no recommendation yet, on purpose
+                        r["tests"].append((f"Recommends {' or '.join(OUTCOME[o].lower() for o in want['outcome'])}", got in want["outcome"], OUTCOME.get(got, got)))
                     for k in want["kinds"]:
                         r["tests"].append((f"Raises a finding about: {k}", k in kinds, "yes" if k in kinds else "no"))
                     r["tests"].append((f"Insured value is {money(want['tiv'])}", s["tiv"] == want["tiv"], money(s["tiv"])))
@@ -710,7 +721,7 @@ def quality(request: Request, user: Annotated[dict, role("super", "authority")])
 
 @app.get("/policy-system")
 def policy_page(request: Request, user: Person):
-    return templates.TemplateResponse(request, "policy_system.html", {"policies": q("select * from policy_system_full.policies order by effective desc"), "rows": q("select * from policy_system_full.submissions order by updated_at desc limit 50"), "log": q("select * from policy_system_full.api_log order by id desc limit 25")})
+    return templates.TemplateResponse(request, "policy_system.html", {"policies": q("select * from policy_system_full.policies order by effective desc"), "rows": q("select * from policy_system_full.submissions order by updated_at desc limit 50")})
 
 
 # --- background work ---------------------------------------------------------------------------------------------------

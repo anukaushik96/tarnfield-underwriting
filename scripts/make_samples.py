@@ -196,7 +196,7 @@ schedule(d, "Starling Display Company", [["7 Quarry Ln, Sedalia, MO 65301", "MO"
 lossrun(d, "Starling Display Company", [], carrier="Specialty market")
 
 # 5 ------------------------------------------------------------------
-d = sample("05-above-authority", "Delmont Cold Storage", "$40 million of value must be referred", NORTH, "Delmont Cold Storage LLC - returning client, eff 2/15/2027",
+d = sample("05-above-authority", "Delmont Cold Storage", "$40 million cold storage risk, which the guide says to refer", NORTH, "Delmont Cold Storage LLC - returning client, eff 2/15/2027",
 """Hi,
 
 Delmont Cold Storage LLC would like to come back to Tarnfield. They left in 2026 on price and have regretted the service since.
@@ -206,7 +206,7 @@ Three refrigerated warehouses, all sprinklered, ammonia detection throughout, wi
 Application, schedule and loss runs attached. Terms by January 22, 2027 please.
 
 Priya Raman
-Northgate Commercial Brokerage""", dict(outcome=["refer"], kinds=["authority"], tiv=40_300_000))
+Northgate Commercial Brokerage""", dict(outcome=["refer"], kinds=["appetite"], tiv=40_300_000))
 application(d, dict(insured="Delmont Cold Storage LLC", address="900 Terminal Way, Columbus, OH 43228", started=1991, ops="Refrigerated and frozen storage of packaged food for grocery chains. Ammonia refrigeration maintained under a written safety program.",
     **{"class": "99917 Warehouses, cold storage, public"}, revenue=46_000_000, payroll=11_800_000, employees=214, tiv=40_300_000, effective="02/15/2027", carrier="Continental Harbor Insurance", signed="Peter Delmont, Chief Executive", ded=100_000))
 schedule(d, "Delmont Cold Storage LLC", [["900 Terminal Way, Columbus, OH 43228", "OH", JM, 2009, "Refrigerated warehouse", "Yes", 11_500_000, 4_200_000, 2_600_000], ["2150 Rail Spur Dr, Toledo, OH 43612", "OH", JM, 2014, "Refrigerated warehouse", "Yes", 8_300_000, 3_100_000, 1_900_000],

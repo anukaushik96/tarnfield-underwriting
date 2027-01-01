@@ -52,11 +52,11 @@ Sign in as **Tom Reyes** and open Larkfield.
 
 Sign in as **Elena Marsh** and open Delmont.
 
-> This is above her limit, so she cannot approve it. She refers it. The limit is checked on the screen, on the server and in the database.
+> At $40.3 million this is within her $50 million limit, but the guide says cold storage must be referred, so she refers it. Above a person's limit, the app refuses a quote on the screen, on the server and in the database.
 
 ## 6. The record (1 minute)
 
-Sign in as **Victor Hale**. Screens: Records, then Policy system, Insights and Agent tests.
+Sign in as **Victor Hale**. Screens: Records, then Insights, which links to the Policy system and Agent tests.
 
 > For compliance, each decision keeps what the person saw, who decided, why, and what every agent did. The audit trail cannot be edited.
 

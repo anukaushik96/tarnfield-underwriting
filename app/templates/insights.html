@@ -4,7 +4,7 @@
 {% set agreed = judged|selectattr('agreed')|list|length %}
 {% macro mins(x) %}{% if x is none %}–{% elif x < 90 %}{{ x|round|int }} s{% else %}{{ (x / 60)|round|int }} min{% endif %}{% endmacro %}
 <h1>Insights</h1>
-<p class="lead">How often people and agents reach the same answer, and where they do not.</p>
+<p class="lead">How often people and agents reach the same answer, and where they do not. See also the <a href="/admin/quality">agent tests</a> and the <a href="/policy-system" target="_blank" rel="noopener">policy system stand-in</a>.</p>
 <dl class="numbers">
 <div><dt>Decisions matching the agents</dt><dd>{{ agreed }} of {{ judged|length }}</dd></div>
 <div><dt>Typical time until ready for a person</dt><dd>{{ mins(t.prep) }}</dd></div>

@@ -2,6 +2,7 @@
 {% block title %}Admin{% endblock %}
 {% block main %}
 <h1>Admin</h1>
+<p class="hint">Go to <a href="/admin/quality">agent tests</a>, <a href="/guide">the guide</a> or the <a href="/policy-system" target="_blank" rel="noopener">policy system stand-in</a>.</p>
 <ul class="health">{% for h in health %}<li class="{{ 'ok' if h.ok else 'bad' }}"><b>{{ h.name }}</b><span>{{ h.text }}</span></li>{% endfor %}</ul>
 <section id="samples"><h2>Sample submissions</h2><p class="hint">Each one goes through the real checks and the real agents. Nothing is pre-filled, so results can differ a little between runs.</p>
 <form method="post" action="/admin/samples"><div class="scroll"><table class="list small"><thead><tr><th><input type="checkbox" data-all aria-label="Choose all"></th><th>Sample</th><th>What it shows</th><th class="num">Times loaded</th></tr></thead><tbody>{% for x in samples %}<tr><td><input type="checkbox" name="keys" value="{{ x.key }}" id="k{{ loop.index }}"{% if not counts.get(x.key) %} checked{% endif %}></td><td><label for="k{{ loop.index }}">{{ x.title }}</label></td><td>{{ x.tests }}</td><td class="num">{{ counts.get(x.key, 0) }}</td></tr>{% endfor %}</tbody></table></div><button class="primary">Load chosen samples</button></form></section>

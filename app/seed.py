@@ -7,7 +7,7 @@ from .logins import hash_password
 PEOPLE = [
     ("Maya Okafor", "Underwriting assistant", "maya.okafor@tarnfield.example", "assistant", None),
     ("Tom Reyes", "Underwriter", "tom.reyes@tarnfield.example", "underwriter", 10_000_000),
-    ("Elena Marsh", "Senior underwriter", "elena.marsh@tarnfield.example", "underwriter", 25_000_000),
+    ("Elena Marsh", "Senior underwriter", "elena.marsh@tarnfield.example", "underwriter", 50_000_000),
     ("Victor Hale", "Head of Property and Liability", "victor.hale@tarnfield.example", "authority", None),
     ("Sam Whitlock", "Platform administrator", "sam.whitlock@tarnfield.example", "super", None),
 ]
