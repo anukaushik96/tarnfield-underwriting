@@ -237,7 +237,7 @@ def queue(where: str, params: list = [], order: str = "least(s.need_by, s.effect
 def work(request: Request, user: Person):
     recent = "s.id desc"
     if user["role"] == "assistant":
-        groups = [("Ready for you", "Soonest date first.", queue("s.status='assistant'")),
+        groups = [("Ready for you", "Most urgent first.", queue("s.status='assistant'")),
                   ("Agents are reading", "", queue("s.status='preparing'")),
                   ("Waiting for the broker", "Replies are added automatically.", queue("s.status='waiting_broker'")),
                   ("Passed on or closed", "", queue("s.status in ('underwriter','referred','quoted','declined','closed')", order=recent)[:10])]
