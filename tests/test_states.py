@@ -1,4 +1,5 @@
 """The guide's state rules must work however a state is written."""
+import time
 from datetime import date
 
 import pytest
@@ -33,9 +34,18 @@ def test_every_state_in_every_usual_style():
     ("Fla.", "FL"), ("Hawaiʻi", "HI"), ("Calif.", "CA"), ("N. Carolina", "NC"), ("N.C.", "NC"), ("No. Dakota", "ND"), ("W. Va.", "WV"), ("Tex.", "TX"), ("Washington, D.C.", "DC"), ("Washington", "WA"), ("New  York, NY", "NY"), ("Commonwealth of Virginia", "VA"),
     ("Kansas City, MO", "MO"), ("Arkansas", "AR"), ("Headquartered in Florida", "FL"), ("New York, New York 10001", "NY"), ("Florida\n", "FL"),
     ("Ohio / Florida", None), ("FL and GA", None), ("Ontario", None), ("Flordia", None), ("33602", None), ("", None), (None, None), ("Oklahoma City", None),
-    ("Florida, with a second site in Ohio", None), ("FL head office, store in Ohio", None), ("Ohio, also in FL", None), ("1200 Louisiana St, Houston, TX 77002", "TX"), ("Head office in West Virginia", "WV"), ("Florida, NY", None)])
+    ("Florida, with a second site in Ohio", None), ("FL head office, store in Ohio", None), ("Ohio, also in FL", None), ("1200 Louisiana St, Houston, TX 77002", "TX"), ("Head office in West Virginia", "WV"), ("Florida, NY", None),
+    ("Washington County, Oregon", "OR"), ("Tampa,FL33602", "FL"), ("FL OH", None), ("OH FL TX", None), ("FL + OH", None), ("LA OHIO", None), ("TAMPA FL AND OHIO", None), ("FL FL", "FL"), ("FL FLORIDA", "FL"), ("LA CROSSE, WI", "WI"), ("FORT WAYNE IN", "IN"), ("DE SOTO, MO 63020", "MO"), ("Hartford CT 06103", "CT"), ("WASHINGTON DC", "DC")])
 def test_state_wording(text, code):
     assert state_of(text) == code
+
+
+def test_long_text_is_quick():
+    started = time.monotonic()
+    for text in ("a" + " " * 50_000 + "b", "," * 50_000 + "x", "(" * 50_000 + "z", "FL OH " * 9_000):
+        assert state_of(text) is None and in_address(text) in (None, "OH")
+    assert in_address("Unit 4, " * 9_000 + "Tampa, FL 33602") == "FL"
+    assert time.monotonic() - started < 1
 
 
 @pytest.mark.parametrize("address", ["1200 Louisiana", "500 Florida Ave", "1200 Louisiana St, Houston", "88 Larch CT", "12 Calle La", "1 Main St", "", None, "Building 4, 1200 Louisiana"])

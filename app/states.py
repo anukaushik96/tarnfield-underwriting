@@ -20,21 +20,27 @@ for _row in re.split(r"[|\n]", _NAMES):
     _CODE |= {_key(x): _code for x in (_code, *_rest.split(","))}
 
 _COUNTRY = re.compile(r"[\s,(]*\b(?:U\.?\s?S\.?(?:\s?A\.?)?|United States(?: of America)?)\)?[\s.,]*$", re.I)
-_ZIP = re.compile(r"[\s,]*\b\d{5}(?:\s?-\s?\d{4})?[\s.,]*$")
+_ZIP = re.compile(r"[\s,]*(?<!\d)\d{5}(?:\s?-\s?\d{4})?[\s.,]*$")
 _BLANK = {"", "na", "none", "unknown", "notstated", "notgiven", "notprovided", "notfound", "tbd", "null"}
 
 _WORDS = sorted((x.strip() for row in re.split(r"[|\n]", _NAMES) for x in row.strip().split(" ", 1)[1].split(",")), key=len, reverse=True)
-_FULL = re.compile(rf"(?<!\d )\b({'|'.join(x for x in _WORDS if len(x) > 5 or x in ('Ohio', 'Iowa', 'Utah', 'Maine', 'Idaho', 'Texas'))})\b(?! City\b)", re.I)
+_FULL = re.compile(rf"(?<!\d )\b({'|'.join(x for x in _WORDS if len(x) > 5 or x in ('Ohio', 'Iowa', 'Utah', 'Maine', 'Idaho', 'Texas'))})\b(?! (?:City|County)\b)", re.I)
+
+_ANY = re.compile(rf"\b(?:(?i:{'|'.join(_WORDS)})|{'|'.join(sorted(set(_CODE.values())))})\b")
 
 
 def _mentioned(text: str) -> set[str]:
     """Every state a sentence names, apart from streets ("1200 Louisiana") and towns ("Kansas City")."""
-    codes = {x for x in re.findall(r"\b[A-Z]{2}\b", text) if x in _CODE.values()} if re.search("[a-z]", text) else set()
+    codes = {x for x in re.findall(r"\b[A-Z]{2}\b", text) if x in _CODE.values()}
+    if not re.search("[a-z]", text):
+        codes -= {"LA", "DE", "CO", "CT", "IN", "OR", "ME", "AS"}  # all in capitals, these are also words: "LA CROSSE, WI"
     return {_CODE[_key(x)] for x in _FULL.findall(text)} | codes
 
 
 def _tidy(text) -> str:
     text = str(text or "").strip()
+    if len(text) > 300:  # no state or address is this long, and the patterns below slow down on long runs of spaces
+        return text
     return _COUNTRY.sub("", text) or text
 
 
@@ -44,7 +50,7 @@ def is_blank(text) -> bool:
 
 def in_address(text) -> str | None:
     """The state an address ends with: "12 Bay St, Tampa, FL 33602". A street such as "1200 Louisiana" is not a state."""
-    text = _tidy(text)
+    text = _tidy(str(text or "").strip()[-300:])  # the state is at the end
     bare = _ZIP.sub("", text).strip(" ,;.\n")
     parts = re.split(r"[,;\n]", bare)
     words = parts[-1].split()
@@ -63,11 +69,16 @@ def in_address(text) -> str | None:
 def state_of(text) -> str | None:
     """Two letters for "FL", "Fla.", "Florida", "State of Florida", "Florida (FL)" or "Tampa, FL 33602". None if it names no state, or more than one."""
     text = _tidy(text)
+    if len(text) > 300:
+        return None
     if code := _CODE.get(_key(_ZIP.sub("", text))):
         return code
     parts = [_CODE.get(_key(p)) for p in re.split(r"[/,;&()|\n\u2010-\u2015-]|\b(?:and|or)\b(?=\s+\w)", re.sub(r"^\s*US\s*-", "", text, flags=re.I)) if _key(p)]
     if parts and all(parts):
         return parts[0] if len(set(parts)) == 1 else None
+    if not re.search(r"\w", _ANY.sub("", text)):  # nothing but states: "FL OH"
+        named = {_CODE[_key(x)] for x in _ANY.findall(text)}
+        return named.pop() if len(named) == 1 else None
     code = in_address(text)
     return code if code and _mentioned(text) <= {code} else None  # "Florida, with a store in Ohio" is for a person
 
