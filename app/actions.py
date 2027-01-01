@@ -162,6 +162,8 @@ def add_files(user: dict, ref: str, files: list[tuple[str, bytes]], note: str):
 def rerun(user: dict, ref: str):
     need(user, "assistant")
     s = _case(ref, "assistant", "waiting_broker")
+    if pipeline.waits_for_choice(s["id"]):
+        raise NotAllowed("Another broker sent this business too. Choose which submission to work with, then the agents analyse that one.")
     guide = must("select max(version) v from guide_versions")["v"]
     q("update submissions set stage=%s, status='preparing', attempts=0, last_error=null, guide_version=%s where id=%s", ["read" if s["stage"] == "failed" and s["insured"] == "Reading…" else "analyse", guide, s["id"]])
     audit(user, "Asked the agents to run again", submission=s["id"])
@@ -204,12 +206,15 @@ def hand_over(user: dict, ref: str, underwriter_id: int, note: str):
     uw = one("select * from users where id=%s and role='underwriter' and active", [underwriter_id])
     if not uw:
         raise NotAllowed("Choose an underwriter.")
+    if s["stage"] == "hold":
+        raise NotAllowed("The agents have not analysed this yet, because another broker sent the same business. Choose which submission to work with first.")
     open_stops = [f["title"] for f in q("select title from findings where submission_id=%s and round=%s and severity='stop' and resolved_at is null", [s["id"], s["round"]])]
     if open_stops:
         note = _reason(note)
     q("update submissions set status='underwriter', owner_id=%s, first_response_at=coalesce(first_response_at,now()) where id=%s", [uw["id"], s["id"]])
     audit(user, "Passed to underwriter", submission=s["id"], detail={"to": uw["name"], "note": note, "still_open": open_stops})
     sync_policy(s["id"], "Under review")
+    pipeline.recheck_linked(s["id"])  # a second submission that was waiting is analysed now, for the underwriter to compare
 
 
 # --- decisions ---------------------------------------------------------------------------------------------------------

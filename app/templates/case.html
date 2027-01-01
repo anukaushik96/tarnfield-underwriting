@@ -76,7 +76,7 @@
 <section class="decided {{ d.outcome }}"><h2>{{ {'quote':'Approved to quote','decline':'Declined','refer':'Referred to higher authority','return':'Returned to the assistant'}[d.outcome] }}</h2><p>{{ d.reason }}</p><small>{{ d.name }}, {{ d.created_at|when }}{% if d.agreed is not none %}. {{ 'Same as' if d.agreed else 'Different from' }} the agents' recommendation{% endif %}.</small></section>
 {% endif %}{% endfor %}
 
-{% if rec and s.status != 'preparing' %}
+{% if rec and s.status != 'preparing' and s.stage != 'hold' %}
 <section class="brief">
   <h2>What the agents think <span class="tag {{ rec.outcome }}">{{ OUTCOME[rec.outcome] }}</span></h2>
   {% if changed_since %}<p class="notice">Details were corrected after this was written. {% if can.assistant %}<form method="post" action="/s/{{ s.ref }}/rerun" class="inline"><button class="quiet">Run the analysis again</button></form>{% endif %}</p>{% endif %}

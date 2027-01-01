@@ -34,6 +34,9 @@ def test_every_sample_gives_the_expected_result(world):
             assert not q("select 1 from document_pages p join documents d on d.id=p.document_id where d.email_id=%s", [e["id"]]), "held files must not be opened"
             continue
         s = sub(x["key"])
+        if x["key"] == "07-duplicate":  # read, then held: a person chooses between the brokers before the Analyst runs
+            assert (s["stage"], s["status"], s["tiv"]) == ("hold", "assistant", want["tiv"])
+            continue
         assert (s["stage"], s["status"]) == ("done", "assistant"), (x["key"], s["last_error"])
         if x["key"] != "09-poor-scan":  # the scripted reader cannot see pictures
             assert s["tiv"] == want["tiv"], x["key"]
@@ -384,6 +387,7 @@ def test_two_brokers_pause_each_other_until_a_person_chooses(world):
     assert open_points(first["id"]) == [f"Same business as {second['ref']}"] and f"Same business as {first['ref']}" in open_points(second["id"])
     with pytest.raises(NotAllowed):
         actions.decide(tom, first["ref"], "quote", REASON)  # paused, although it was clean when it was passed on
+    assert second["stage"] == "done"  # an underwriter already has the first one, so this one is analysed for them to compare
     f = must("select id from findings where submission_id=%s and severity='stop'", [first["id"]])
     with pytest.raises(NotAllowed):
         actions.settle(tom, first["ref"], f["id"], "Looks fine to me")  # this would leave both open
@@ -408,8 +412,7 @@ def test_the_other_broker_can_be_chosen_and_is_never_named(world):
     with pytest.raises(NotAllowed):
         actions.ask_broker(maya, second["ref"], "Letter please", "Hello, Joanna Feld has sent us this business as well. Please explain.")
     actions.choose_broker(maya, first["ref"], second["ref"], second["ref"], "Signed letter names Northgate")
-    assert (sub("01-clean-manufacturer")["status"], sub("07-duplicate")["status"]) == ("closed", "assistant")
-    actions.rerun(maya, second["ref"])
+    assert (sub("01-clean-manufacturer")["status"], sub("07-duplicate")["status"]) == ("closed", "preparing")  # the kept one is analysed by itself
     run_all()
     assert recommended(second["id"]) == "quote"
 
@@ -441,11 +444,11 @@ def test_open_submissions_get_new_checks_after_an_update(world):
     first, second = sub("01-clean-manufacturer"), sub("07-duplicate")
     q("delete from findings where submission_id=%s", [first["id"]])
     q("update submissions set effective=null")
-    q("insert into broker_requests(submission_id,round,draft_subject,draft_body) values (%s,1,'Hello','We have received competing submissions for this risk.')", [second["id"]])
+    q("insert into broker_requests(submission_id,round,draft_subject,draft_body) values (%s,1,'Hello','We have received competing submissions for this risk.')", [first["id"]])
     q("delete from settings where key='checks'")
     run_all()
     assert open_points(first["id"]) and str(sub("01-clean-manufacturer")["effective"]) == "2027-02-01"
-    assert not q("select 1 from broker_requests where submission_id=%s and status='draft' and draft_body like '%%competing%%'", [second["id"]])
+    assert not q("select 1 from broker_requests where submission_id=%s and status='draft' and draft_body like '%%competing%%'", [first["id"]])
 
 
 def test_choosing_through_the_browser(world):
@@ -492,3 +495,48 @@ def test_complaint_about_the_first_outcome_closes_when_it_changes(world, monkeyp
     run_all()
     assert one("select stage from submissions")["stage"] == "done"
     assert [f["title"] for f in q("select title from findings where source='reviewer'")] == ["Values look low"]
+
+
+def agents_used(sid):
+    return [r["agent"] for r in q("select distinct agent from agent_runs where submission_id=%s order by agent", [sid])]
+
+
+def test_a_duplicate_is_read_but_not_analysed_until_a_person_chooses(world):
+    load("01-clean-manufacturer", "07-duplicate")
+    first, second, maya = sub("01-clean-manufacturer"), sub("07-duplicate"), person("Maya")
+    assert (first["stage"], second["stage"], second["status"]) == ("done", "hold", "assistant")
+    assert agents_used(second["id"]) == ["Reader"]
+    for refused in (lambda: actions.rerun(maya, second["ref"]), lambda: actions.hand_over(maya, second["ref"], person("Tom")["id"], "Please look at this one")):
+        with pytest.raises(NotAllowed):
+            refused()
+    c = signed_in("Maya")
+    assert "They analyse it only if you keep it" in c.get(f"/s/{second['ref']}").text and c.get("/work").text.count("Choose a broker first") == 2  # both are paused
+    assert "Paused: an assistant must choose" in signed_in("Sam").get(f"/s/{second['ref']}").text
+    assert "Waiting for a choice of broker" in signed_in("Sam").get("/admin/quality").text
+    actions.choose_broker(maya, first["ref"], second["ref"], first["ref"], "Signed letter names Harbor & Pine")
+    run_all()
+    assert sub("07-duplicate")["status"] == "closed" and agents_used(second["id"]) == ["Reader"]  # the other one never used them
+    actions.reopen(maya, second["ref"], "The letter was withdrawn")
+    run_all()
+    assert (sub("07-duplicate")["stage"], sub("07-duplicate")["status"]) == ("hold", "assistant")
+    actions.choose_broker(maya, second["ref"], first["ref"], second["ref"], "New letter names Northgate")
+    run_all()
+    assert sub("07-duplicate")["stage"] == "done" and recommended(second["id"]) == "quote"
+    assert "Choose a broker first" not in c.get("/work").text
+
+
+def test_a_held_duplicate_is_analysed_once_an_underwriter_has_the_other(world):
+    load("01-clean-manufacturer", "07-duplicate")
+    first, second, maya = sub("01-clean-manufacturer"), sub("07-duplicate"), person("Maya")
+    actions.hand_over(maya, first["ref"], person("Tom")["id"], "Two brokers, please choose between them")
+    run_all()
+    now = sub("07-duplicate")
+    assert (now["stage"], now["status"]) == ("done", "assistant") and open_points(second["id"])
+
+
+def test_a_held_file_goes_on_when_it_turns_out_to_be_another_business(world):
+    load("01-clean-manufacturer", "07-duplicate")
+    second, maya = sub("07-duplicate"), person("Maya")
+    actions.correct(maya, second["ref"], "insured_name", "Otherwise Named Fittings Inc", "Misread the name")
+    run_all()
+    assert sub("07-duplicate")["stage"] == "done"

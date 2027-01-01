@@ -96,7 +96,7 @@ Code compares every new submission with the earlier ones: tax ID first, then nam
 
 | What it finds | What happens |
 |---|---|
-| Another broker's open submission, or the same request sent twice | **Both are paused.** Nobody can approve a quote on either until a person chooses one. The other is closed with the reason, and can be opened again. |
+| Another broker's open submission, or the same request sent twice | **Both are paused.** Nobody can approve a quote on either until a person chooses one. The other is closed with the reason, and can be opened again. A file still waiting for that choice has been read, but the Analyst and Reviewer run only if it is kept. If an underwriter already has the first file, the second is analysed straight away so they can compare. |
 | Same request, already quoted or declined | Flagged with that decision. A person has to settle it before a quote. |
 | The same broker, with cover dates more than 90 days apart | Shown as another open request. Nothing is paused. |
 | An earlier request that was decided, with cover dates more than 90 days apart | A returning business, not a duplicate. The earlier decision and reason are shown as history. |

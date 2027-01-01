@@ -109,6 +109,9 @@ alter table submissions add column if not exists closed_reason text;     -- set 
 alter table submissions drop constraint if exists submissions_status_check;
 alter table submissions add constraint submissions_status_check
   check (status in ('preparing','assistant','waiting_broker','underwriter','referred','quoted','declined','closed'));
+alter table submissions drop constraint if exists submissions_stage_check;
+alter table submissions add constraint submissions_stage_check
+  check (stage in ('read','analyse','review','hold','done','failed'));  -- hold: read, and waiting for a person to choose between brokers
 
 create table if not exists documents (
   id serial primary key,

@@ -2,6 +2,7 @@
 
 email:       pending -> clear (becomes a submission) | held (waits for a person)
 submission:  read -> analyse -> review -> done       (or failed, which goes to a person with what there is)
+             read -> hold -> analyse ...             (another broker sent the same business: a person chooses first)
 """
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -249,6 +250,12 @@ def recheck_linked(sid: int):
         recheck(i)
 
 
+def waits_for_choice(sid: int) -> bool:
+    """Did another broker send the same business, with no choice made yet? If an underwriter already has the other one,
+    this one is analysed after all, so that they can compare both."""
+    return any(o["relation"] == "duplicate" and o["sure"] and o["status"] in ("preparing", "assistant", "waiting_broker") for o in similar(sid))
+
+
 def unopened_links(sid: int) -> list[str]:
     """File-sharing links in the emails, unless files arrived in a later message."""
     services: list[str] = []
@@ -305,6 +312,9 @@ def recheck(sid: int):
             if f["title"] not in settled:
                 _finding(c, sid, s["round"], "rule", f)
         q("update submissions set tiv=%s where id=%s", [totals["total_insured_value"], sid], c)
+    if s["stage"] == "hold" and s["status"] in ("assistant", "waiting_broker") and not waits_for_choice(sid):
+        if one("update submissions set stage='analyse', status='preparing', attempts=0 where id=%s and stage='hold' and status=%s returning id", [sid, s["status"]]):
+            audit("System", "Analysis started: no longer waiting for a choice", submission=sid)
 
 
 def _finding(c, sid: int, round: int, source: str, f: dict, evidence: list | None = None):
@@ -395,6 +405,12 @@ def _analyse(sid: int, earlier: tuple[dict, str] | None = None) -> agents.Analys
 
 
 def analyse(sid: int):
+    if waits_for_choice(sid):  # only the chosen one is worth the Analyst's and Reviewer's time. The other is closed
+        with tx() as c:
+            q("update broker_requests set status='dropped' where submission_id=%s and status='draft'", [sid], c)
+            q("update submissions set stage='hold', status='assistant', prepared_at=now(), last_error=null where id=%s", [sid], c)
+            audit("System", "Waiting for a person to choose between two submissions", submission=sid, c=c)
+        return
     _analyse(sid)
     q("update submissions set stage='review' where id=%s", [sid])
 
