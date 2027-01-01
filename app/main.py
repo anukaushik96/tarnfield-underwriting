@@ -222,14 +222,14 @@ def signout(request: Request):
 
 # --- queues ------------------------------------------------------------------------------------------------------------
 
-QUEUE = """select s.*, (s.received_at at time zone 'America/New_York')::date received_on, s.effective - (now() at time zone 'America/New_York')::date starts_in, u.name owner, r.outcome recommended, r.summary,
+QUEUE = """select s.*, (s.received_at at time zone 'America/New_York')::date received_on, s.effective - (now() at time zone 'America/New_York')::date starts_in, u.name owner, h.name claimer, r.outcome recommended, r.summary,
     (select count(*) from findings f where f.submission_id=s.id and f.round=s.round and f.severity='stop' and f.resolved_at is null) stops,
     (select count(*) from findings f where f.submission_id=s.id and f.round=s.round and f.severity='check' and f.resolved_at is null) checks,
     exists (select 1 from findings f where f.submission_id=s.id and f.round=s.round and f.source='rule' and f.kind='duplicate' and starts_with(f.title, 'Same business as') and f.resolved_at is null) must_choose,
     exists (select 1 from findings f where f.submission_id=s.id and f.round=s.round and f.source='rule' and f.kind='duplicate' and starts_with(f.title, 'Same business as') and not starts_with(f.detail, 'The same broker') and f.resolved_at is null) two_brokers,
     (select d.outcome from decisions d where d.submission_id=s.id order by d.id desc limit 1) decided,
     (select d.created_at from decisions d where d.submission_id=s.id order by d.id desc limit 1) decided_at
-  from submissions s left join users u on u.id=s.owner_id
+  from submissions s left join users u on u.id=s.owner_id left join users h on h.id=s.claimed_by
   left join lateral (select outcome,summary from recommendations where submission_id=s.id order by id desc limit 1) r on true"""
 
 
@@ -415,6 +415,12 @@ def record_json(ref: str, user: Person):
     return Response(json.dumps(c, indent=2, default=str, ensure_ascii=False), media_type="application/json", headers={"Content-Disposition": f'attachment; filename="{c["s"]["ref"]}-record.json"'})
 
 
+
+
+@app.post("/s/{ref}/claim")
+def do_claim(ref: str, user: Person, do: Text, seen: Text = ""):
+    actions.claim(user, ref, int(seen) if seen.isdigit() else None, do == "claim")
+    return go(f"/s/{ref}")
 
 
 @app.post("/s/{ref}/correct")

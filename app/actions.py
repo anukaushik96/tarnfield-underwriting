@@ -77,6 +77,18 @@ def not_automatic(user: dict, email_id: int):
 
 # --- underwriting assistant -------------------------------------------------------------------------------------------
 
+def claim(user: dict, ref: str, seen: int | None, take: bool):
+    """Shows colleagues who is working on a file. seen: who had it on the page this person clicked, so that two people cannot both claim it."""
+    need(user, "assistant")
+    s = _case(ref, "assistant", "waiting_broker")
+    if not take and s["claimed_by"] != user["id"]:
+        raise NotAllowed("You are not the one working on this file.")
+    with tx() as c:
+        if not one("update submissions set claimed_by=%s where id=%s and claimed_by is not distinct from %s returning id", [user["id"] if take else None, s["id"], seen if take else user["id"]], c):
+            raise NotAllowed("Someone else just changed who is working on this file. Reload the page to see who has it.")
+        audit(user, ("Taken over" if seen else "Claimed") if take else "Released", submission=s["id"], c=c)
+
+
 def correct(user: dict, ref: str, field: str, value: str, note: str):
     need(user, "assistant")
     s = _case(ref, "assistant", "waiting_broker")
@@ -263,7 +275,7 @@ def hand_over(user: dict, ref: str, underwriter_id: int, note: str):
     open_stops = [f["title"] for f in q("select title from findings where submission_id=%s and round=%s and severity='stop' and resolved_at is null", [s["id"], s["round"]])]
     if open_stops:
         note = _reason(note)
-    q("update submissions set status='underwriter', owner_id=%s, first_response_at=coalesce(first_response_at,now()) where id=%s", [uw["id"], s["id"]])
+    q("update submissions set status='underwriter', owner_id=%s, claimed_by=null, first_response_at=coalesce(first_response_at,now()) where id=%s", [uw["id"], s["id"]])
     audit(user, "Passed to underwriter", submission=s["id"], detail={"to": uw["name"], "note": note, "still_open": open_stops})
     sync_policy(s["id"], "Under review")
     pipeline.recheck_linked(s["id"])  # a second submission that was waiting is analysed now, for the underwriter to compare

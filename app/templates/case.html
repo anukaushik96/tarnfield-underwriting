@@ -19,9 +19,11 @@
     <div><dt>Received</dt><dd>{{ s.received_at|ago }}{% if s.round > 1 %}, round {{ s.round }}{% endif %}</dd></div>
     {% if s.need_by %}<div><dt>Needed by</dt><dd>{{ s.need_by }}</dd></div>{% endif %}
     {% if s.effective %}<div><dt>Cover starts</dt><dd>{{ s.effective }}</dd></div>{% endif %}
+    {% if can.assistant %}<div><dt>Working on it</dt><dd>{{ 'Nobody yet' if not s.claimed_by else 'You' if s.claimed_by == user.id else who[s.claimed_by] }} <form method="post" action="/s/{{ s.ref }}/claim" class="inline"><input type="hidden" name="seen" value="{{ s.claimed_by or '' }}"><button class="quiet" name="do" value="{{ 'release' if s.claimed_by == user.id else 'claim' }}">{{ 'Claim' if not s.claimed_by else 'Release' if s.claimed_by == user.id else 'Take over' }}</button></form></dd></div>{% endif %}
     {% if business %}<div><dt>Business history</dt><dd><a href="/business/{{ business.id }}">Everything under this tax ID</a></dd></div>{% endif %}
     {% if s.policy_sync and not s.policy_sync.ok %}<div><dt>Policy system</dt><dd><span class="warn">Not updated</span> <form method="post" action="/s/{{ s.ref }}/policy" class="inline"><button class="quiet">Send again</button></form></dd></div>{% endif %}
   </dl>
+  {% if can.assistant and s.claimed_by and s.claimed_by != user.id %}<p class="notice"><b>{{ who[s.claimed_by] }} is working on this file.</b> Check with them before you change anything, or take it over.</p>{% endif %}
 </header>
 
 {% if next %}

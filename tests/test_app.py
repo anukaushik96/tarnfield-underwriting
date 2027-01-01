@@ -172,6 +172,30 @@ def test_reviewer_challenge_makes_the_analyst_revise(world):
     assert one("select 1 from findings where submission_id=%s and source='reviewer'", [sid])
 
 
+def test_assistants_see_who_is_working_on_a_file(world):
+    load("08-large-explained-loss")
+    s, maya = sub("08-large-explained-loss"), person("Maya")
+    if not one("select 1 from users where email='nina@tarnfield.example'"):  # people outlive a demo reset
+        actions.add_user(person("Sam"), "Nina Patel", "Underwriting assistant", "nina@tarnfield.example", "assistant", "long-enough-password")
+    nina = must("select * from users where email='nina@tarnfield.example'")
+    holder = lambda: must("select claimed_by from submissions where id=%s", [s["id"]])["claimed_by"]
+    actions.claim(maya, s["ref"], None, True)
+    with pytest.raises(NotAllowed, match="just changed"):  # Nina's page still showed nobody
+        actions.claim(nina, s["ref"], None, True)
+    with pytest.raises(NotAllowed):
+        actions.claim(nina, s["ref"], None, False)
+    with pytest.raises(NotAllowed):
+        actions.claim(person("Tom"), s["ref"], maya["id"], True)
+    assert holder() == maya["id"]
+    actions.claim(nina, s["ref"], maya["id"], True)
+    actions.claim(nina, s["ref"], nina["id"], False)
+    assert holder() is None
+    actions.claim(maya, s["ref"], None, True)
+    actions.hand_over(nina, s["ref"], person("Tom")["id"], "")  # a claim informs, it does not block
+    assert holder() is None
+    assert [e["action"] for e in q("select action from audit_events where submission_id=%s and action in ('Claimed','Taken over','Released') order by id", [s["id"]])] == ["Claimed", "Taken over", "Released", "Claimed"]
+
+
 def test_reviewer_sees_what_our_own_systems_returned(world):
     load("06-class-code-conflict", "01-clean-manufacturer")
     def prompt(key):
