@@ -1,6 +1,6 @@
 """Moves each email and submission through its stages. Every stage is saved, so a crash or a pause loses nothing.
 
-email:       pending -> clear (becomes a submission) | held (waits for a person: unsafe, or a second email for a business this broker already sent)
+email:       pending -> clear (becomes a submission) | held (waits for a person: unsafe, unclear which submission it belongs to, or a second email for a business this broker already sent)
 submission:  read -> analyse -> review -> done       (or failed, which goes to a person with what there is)
              read -> hold -> analyse ...             (another broker sent the same business: a person chooses first)
 """
@@ -28,6 +28,7 @@ def tick() -> dict:
     """Do at most one piece of work. Every open page calls this, and so does the inbox webhook."""
     note = _sync_if_due()
     _put_back_stranded()
+    _retry_receipt()
     _apply_new_checks()
     if not agents.ready():
         return {"did": None, "note": "The agents are waiting for a Gemini key. New mail stays unread until it is added."}
@@ -56,6 +57,17 @@ def _put_back_stranded():
     for m in q("""update emails set verdict=case verdict when 'clear' then 'pending' else 'held' end, attempts=0, lease_until=null
             where verdict in ('clear','released') and submission_id is null and (lease_until is null or lease_until < now()) returning id"""):
         audit("System", "Email put back in line", email=m["id"], detail={"why": "It was approved, but no submission had been saved for it."})
+
+
+def _retry_receipt():
+    """A receipt that could not be sent, because the email service was busy or a preview opened the submission, goes out later. One at a time."""
+    if inbox.is_preview() or not inbox.key():
+        return
+    late = one("""update submissions set receipt = receipt || jsonb_build_object('at', now(), 'tries', (receipt->>'tries')::int + 1) where id=(
+        select id from submissions where receipt->>'retry'='true' and (receipt->>'tries')::int < 5 and (receipt->>'at')::timestamptz < now() - interval '2 minutes' * (receipt->>'tries')::int
+        order by id limit 1 for update skip locked) returning id""")
+    if late:
+        inbox.deliver_receipt(late["id"])
 
 
 CHECKS = "2027-01-01 each problem once"  # change this when the coded rules change, so that open submissions are checked again
@@ -208,10 +220,12 @@ def _other_business(thread: dict, parsed: list) -> str:
 def _only_thanks(m: dict, thread: dict) -> bool:
     sent = q("select coalesce(final_subject,'') || E'\n' || coalesce(final_body,'') t from broker_requests where submission_id=%s and status<>'draft'", [thread["id"]])
     mails = q("select body, html from emails where submission_id=%s", [thread["id"]])
-    earlier = "\n".join([x["t"] for x in sent] + [x["body"].strip() or phishing.html_to_text(x["html"]) for x in mails])
+    receipt = thread["receipt"] or {}
+    earlier = "\n".join([x["t"] for x in sent] + [receipt.get("subject", ""), receipt.get("body", "")] + [x["body"].strip() or phishing.html_to_text(x["html"]) for x in mails])
     return replies.only_thanks(m, thread["status"] == "waiting_broker", earlier, thread["broker_name"])
 
 
+FINISHED = ("quoted", "declined", "closed")
 TAX_ID = re.compile(r"\b\d{2}-\d{7}\b")
 STARTS = re.compile(r"effective date[^\d\n]{0,30}(\d{4}-\d\d-\d\d|\d{1,2}/\d{1,2}/\d{4})", re.I)
 
@@ -227,12 +241,11 @@ def _forms(files: list[tuple[str, list[dict]]]) -> list[dict]:
     return out
 
 
-def _sent_before(c, m: dict, parsed: list, answers: dict | None) -> dict | None:
+def _sent_before(c, m: dict, parsed: list) -> dict | None:
     """The submission this broker already has with us for the same business and the same request, if code can tell before an agent reads anything.
-    A scan cannot be read here. Unless it is the very same file again, it opens its own submission, and the two are compared after the Reader.
-    answers: the decided or closed submission whose reference this email uses."""
+    A scan cannot be read here. Unless it is the very same file again, it opens its own submission, and the two are compared after the Reader."""
     forms, sent = _forms([(f["filename"], p["pages"]) for f, p in parsed]), {f["sha256"] for f in m["files"]}
-    for s in sorted(q("select * from submissions order by id desc", [], c), key=lambda s: s["status"] in ("quoted", "declined", "closed")):  # one that is still open comes first
+    for s in sorted(q("select * from submissions order by id desc", [], c), key=lambda s: s["status"] in FINISHED):  # one that is still open comes first
         if not phishing.same_sender(s["broker_email"], m["from_addr"]):
             continue
         files = q("select id, filename, kind, sha256 from documents where submission_id=%s order by id", [s["id"]], c)
@@ -245,38 +258,71 @@ def _sent_before(c, m: dict, parsed: list, answers: dict | None) -> dict | None:
             same = all((known["tax"] in x["tax"] if known["tax"] and x["tax"] else x["name"] in known["names"] - {""}) for x in forms)
         else:
             same = any(d["kind"] == "application" and d["sha256"] in sent for d in files)
-        if (same or answers and answers["id"] == s["id"]) and all(same_request(x["effective"], known["effective"]) for x in forms):
+        if same and all(same_request(x["effective"], known["effective"]) for x in forms):
             return s
     return None
 
 
-def is_repeat(m: dict) -> bool:
-    """Held only because this broker already sent the business. It passed the security checks, or a person released it."""
-    return any(x["id"] == "repeat" for x in m["signals"])
+NEW_IN_TEXT = re.compile(r"\b(?:new|another|different|separate|additional) (?:client|insured|submission|account)\b|\bnew business (?:for you|submission|attached)\b|\bsister (?:company|business|firm)\b", re.I)
+NEW = re.compile(r"\bnew (?:submission|client|business|account|insured|risk|application)\b|\b(?:another|different|other) (?:client|business|insured)\b|\bsister\b|\bsimilar to\b", re.I)
 
 
-def accept(email_id: int, actor: Any = "System", approve: Callable | None = None):
+def _unclear(m: dict, about: list[dict], parsed: list) -> dict | None:
+    """Why a person has to say where this email belongs, if the reference in it does not settle that. Otherwise nothing.
+    about: the submissions it names."""
+    refs = [s["ref"] for s in about]
+    answer = re.match(r"\s*(re|aw|sv|fwd?)\s*:", m["subject"], re.I)
+    # In an answer these words can be about the insured's own clients, so there they count only if files came along.
+    new = not answer and NEW.search(m["subject"]) or NEW_IN_TEXT.search(replies.typed(m)) and (not answer or replies.brings_files(m))
+    if len(refs) > 1:
+        title, detail = f"Names {' and '.join(refs)}", "Code cannot tell which one it belongs to."
+    elif about[0]["status"] in FINISHED:
+        title, detail = f"Answers {refs[0]}, which is finished", "Nothing can be added to a finished submission."
+    elif new and not any(docs.applicant(p, f["filename"]) for f, p in parsed):
+        title, detail = f"Mentions {refs[0]}, but looks like new business", "No application form that code can read says which business it is."
+    else:
+        return None
+    return {"level": "note", "id": "unclear", "refs": refs, "finished": len(refs) == 1 and about[0]["status"] in FINISHED, "title": title, "detail": detail}
+
+
+def to_place(m: dict) -> bool:
+    """Held only because a person has to say where it belongs, or because this broker already sent the business.
+    It passed the security checks, or a person released it."""
+    return any(x["id"] in ("unclear", "repeat") for x in m["signals"])
+
+
+def accept(email_id: int, actor: Any = "System", approve: Callable | None = None) -> int | None:
     """An email that passed (or that a person released) becomes a submission, or joins the one it answers.
-    If this broker already sent the same business, it is held instead, and no second submission is opened. Releasing it from there opens one.
+    If the reference in it does not settle where it belongs, or this broker already sent the same business, it is held instead.
+    Releasing it from there opens a new submission.
     The approval is saved together with the submission, never before it, so an email cannot get lost in between."""
     m = inbox.load(email_id)
     parsed = [(f, docs.parse(f["content"], f["mime"])) for f in m["files"]]
-    thread = inbox.find_thread(m["subject"])
-    only_thanks, joins, other, answers = False, False, "", None
-    if thread and phishing.same_sender(thread["broker_email"], m["from_addr"]):
+    about = [] if to_place(m) else inbox.named(m)
+    mine = [s for s in about if phishing.same_sender(s["broker_email"], m["from_addr"])]
+    thread = mine[0] if mine else None
+    only_thanks, joins, other, unclear = False, False, "", None
+    if thread:
         only_thanks = m["source"] != "upload" and _only_thanks(m, thread)
-        other = _other_business(thread, parsed)
-        joins = not other and thread["status"] not in ("quoted", "declined", "closed")
-        answers = thread if not other and not joins else None
+        others = [_other_business(s, parsed) for s in mine]
+        other = others[0] if all(others) else ""
+        if not only_thanks and not other and m["source"] != "upload":  # a colleague who adds files by hand has already chosen
+            unclear = _unclear(m, about, parsed)
+        joins = not other and not unclear and len(about) == 1 and thread["status"] not in FINISHED
     guide = must("select max(version) v from guide_versions")["v"]
+    opened = False
     with tx() as c:
         if approve:
             approve(c)
         else:
             q("update emails set verdict='clear', checked_at=now() where id=%s", [email_id], c)
-        if not only_thanks and not joins and not is_repeat(m):
+        if unclear:
+            q("update emails set verdict='held', signals=%s, reviewed_by=null, reviewed_reason=null, reviewed_at=null, checked_at=now() where id=%s", [Jsonb(m["signals"] + [unclear]), email_id], c)
+            audit("System", "Email held: a person decides where it belongs", email=email_id, detail={"reasons": [unclear["title"]]}, c=c)
+            return None
+        if not only_thanks and not joins and not to_place(m):
             q("select pg_advisory_xact_lock(771002)", [], c)  # two emails at the same moment: the second one must see the first
-            if first := _sent_before(c, m, parsed, answers):
+            if first := _sent_before(c, m, parsed):
                 signal = {"level": "note", "id": "repeat", "ref": first["ref"], "title": f"Same business as {first['ref']}", "detail": "The same broker already sent this business, so no second submission was opened."}
                 q("update emails set verdict='held', signals=%s, reviewed_by=null, reviewed_reason=null, reviewed_at=null, checked_at=now() where id=%s", [Jsonb(m["signals"] + [signal]), email_id], c)
                 audit("System", "Another email held: same broker, same business", submission=first["id"], email=email_id, detail={"from": m["from_addr"], "subject": m["subject"], "files": [f["filename"] for f in m["files"]]}, c=c)
@@ -289,6 +335,7 @@ def accept(email_id: int, actor: Any = "System", approve: Callable | None = None
             q("update broker_requests set status='replied' where submission_id=%s and status='sent'", [sid], c)
         else:
             n = must("select nextval(pg_get_serial_sequence('submissions','id')) n", [], c)["n"]
+            opened = True
             sid = must("""insert into submissions(id,ref,email_id,broker_name,broker_email,guide_version,received_at,sample_key) values (%s,%s,%s,%s,%s,%s,%s,%s) returning id""",
                        [n, f"TCF-{1000 + n}", email_id, m["from_name"], m["from_addr"], guide, m["received_at"], m["sample_key"]], c)["id"]
         q("update emails set submission_id=%s where id=%s", [sid, email_id], c)
@@ -299,6 +346,12 @@ def accept(email_id: int, actor: Any = "System", approve: Callable | None = None
                   [f["id"], pg["page"], pg["label"], pg["text"], Jsonb(pg["cells"]) if pg.get("cells") else None], c)
         audit(actor, "Thank-you note kept: nothing new to read" if only_thanks else "Reply added to submission" if joins else "Submission opened", submission=sid, email=email_id,
               detail={"files": len(parsed)} | ({"why": f"It used the reference {thread['ref']}, but the application is for {other}"} if thread and other else {}), c=c)
+    if opened:
+        try:
+            inbox.send_receipt(sid)
+        except Exception as e:  # a receipt must never stop a submission
+            q("update submissions set receipt=receipt || %s where id=%s", [Jsonb({"note": "Not sent: something went wrong while sending it.", "retry": False}), sid])
+            audit("System", "Reference could not be sent", submission=sid, detail={"why": type(e).__name__})
     return sid
 
 

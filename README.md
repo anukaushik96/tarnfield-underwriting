@@ -104,7 +104,7 @@ Code compares every new submission with the earlier ones: tax ID first, then nam
 | An earlier request that was decided, with cover dates more than 90 days apart | A returning business, not a duplicate. The earlier decision and reason are shown as history. |
 | Only the address matches, or the tax IDs differ | "Possibly the same business", for a person to check. |
 
-**A second email from the same broker.** Code compares the business name, tax ID and cover date on the application form before any agent reads it. If the business is already here, the email waits under **Held email** and says which submission it matches. It has passed the security checks by then, so an assistant may download its files, which stay locked on every other held email. If something is new, they add it to the first submission with "Add files" and reject the email. Releasing it opens a second submission, for a request that really is separate. Replies that use the reference still join their file directly.
+**A second email from the same broker.** Code compares the business name, tax ID and cover date on the application form before any agent reads it. If the business is already here, the email waits under **Held email** and says which submission it matches. It has passed the security checks by then, so an assistant may download its files. Files of an email held as unsafe stay locked. If something is new, they add it to the first submission with "Add files" and reject the email. Releasing it opens a second submission, for a request that really is separate. Replies that use the reference still join their file directly.
 
 Brokers never learn about each other. A drafted request that hints at another broker is sent back to the agent, and a person's message that names one is refused.
 
@@ -162,7 +162,7 @@ Please challenge these. They are the decisions I would confirm with the client f
 13. New senders are allowed through if everything else is clean, because brokers change and assessors may write from Gmail. Being unknown is shown, but does not hold an email by itself.
 14. No filter catches everything. This one prefers to hold a good email over letting a bad one pass. It does not scan for viruses with an antivirus engine, which production would need.
 15. A held email with a critical warning can be released only by the super user, with a written reason.
-16. Emails to brokers are drafted by the agent, sent only when a person approves them, and only to the address that wrote in. Sample brokers have made-up addresses, so those messages are recorded and not sent. Without a verified domain, Resend may also refuse to deliver to other people's addresses. The screen says when that happens.
+16. Emails to brokers are drafted by the agent, sent only when a person approves them, and only to the address that wrote in. The one exception is a fixed receipt with the reference number, sent once when an email with files, or a link to shared files, opens a submission, and at most 10 times an hour to one address. Held email and files added by hand get none, and a preview never sends email. Sample brokers have made-up addresses, so those messages are recorded and not sent. Without a verified domain, Resend may also refuse to deliver to other people's addresses. The screen says when that happens.
 
 **About the policy system**
 
