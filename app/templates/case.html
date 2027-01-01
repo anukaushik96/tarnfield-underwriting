@@ -11,10 +11,14 @@
 <div class="left">
 <header class="casehead">
   <p class="crumb"><a href="/work">Work</a> / {{ s.ref }}</p>
+  {% if can.take %}<form method="post" action="/s/{{ s.ref }}/take" class="take"><button>Take this case</button></form>{% endif %}
   <h1>{{ 'New submission' if s.insured == 'Reading…' else s.insured }}</h1>
   <dl class="facts">
     <div><dt>Insured value</dt><dd>{{ s.tiv|money if s.tiv is not none else 'Unknown' }}</dd></div>
-    <div><dt>Status</dt><dd>{{ STATUS[s.status] }}{% if s.owner and s.status == 'underwriter' %}, {{ s.owner }}{% endif %}</dd></div>
+    <div><dt>Status</dt><dd>{{ STATUS[s.status] }}{% if s.owner and s.status == 'underwriter' %}, {{ s.owner }}{% elif s.claimed_by and s.status in ('preparing', 'assistant', 'waiting_broker') %}, {{ who[s.claimed_by] }}{% endif %}
+      {% if can.assign %}<details class="act move"><summary>{{ 'Move to someone else' if s.claimed_by else 'Assign' }}</summary><form method="post" action="/s/{{ s.ref }}/reassign">
+        <label>To<select name="to" required><option value="" disabled selected>Choose</option>{% for a in assistants if a.id != s.claimed_by %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}{% if s.claimed_by %}<option value="nobody">Nobody</option>{% endif %}</select></label>
+        <label>Why<input name="note" required minlength="10"></label><button>Save</button></form></details>{% endif %}</dd></div>
     <div><dt>Broker</dt><dd>{{ s.broker_name or s.broker_email }}</dd></div>
     <div><dt>Received</dt><dd>{{ s.received_at|ago }}{% if s.round > 1 %}, round {{ s.round }}{% endif %}</dd></div>
     {% if s.need_by %}<div><dt>Needed by</dt><dd>{{ s.need_by }}</dd></div>{% endif %}
@@ -24,7 +28,7 @@
   </dl>
 </header>
 
-{% if next %}
+{% if next and not (can.assign and s.stage == 'done') %}
 <section class="next{% if next.main in ('choose', 'decide') %} choosing{% endif %}" id="next" aria-label="Next action">
   <p><b>{{ next.text }}</b><small>{{ next.why }}</small></p>
   {% for m in waiting %}<p class="notice waiting"><b>The broker sent another email about this business on {{ m.received_on.strftime('%-d %b %Y') }}{% if m.files %}, with {{ m.files }}{% endif %}.</b> It is not part of this file yet. If you need it, choose Return and the assistant can add it.</p>{% endfor %}
@@ -106,7 +110,7 @@ Submissions team, Tarnfield Commercial Insurance{% else %}{{ draft.draft_body if
 
 {% if s.status == 'closed' %}<div class="notice"><b>Closed because another submission for this business was kept.</b> {{ s.closed_reason }}{% if user.role == 'assistant' %}<details class="act"><summary>Open it again</summary><form method="post" action="/s/{{ s.ref }}/reopen"><label>Why?<textarea name="note" rows="2" required minlength="10"></textarea></label><button>Open again</button></form></details>{% endif %}</div>{% endif %}
 
-{% if maybe and s.status != 'preparing' %}<section><h2>Is this a business we know?</h2>{% for b in maybe %}<div class="notice">The file gives no tax ID, so nothing was matched. The name is the same as <a href="/business/{{ b.id }}">{{ b.name }}</a>.{% if user.role != 'super' %}<details class="act"><summary>It is the same business</summary><form method="post" action="/s/{{ s.ref }}/business"><input type="hidden" name="business_id" value="{{ b.id }}"><label>How do you know?<textarea name="note" rows="2" required minlength="10"></textarea></label><button>Add to its history</button></form></details>{% endif %}</div>{% endfor %}</section>{% endif %}
+{% if maybe and s.status != 'preparing' %}<section><h2>Is this a business we know?</h2>{% for b in maybe %}<div class="notice">The file gives no tax ID, so nothing was matched. The name is the same as <a href="/business/{{ b.id }}">{{ b.name }}</a>.{% if user.role != 'super' and not (user.role == 'assistant' and s.status in ('assistant', 'waiting_broker') and not can.assistant) %}<details class="act"><summary>It is the same business</summary><form method="post" action="/s/{{ s.ref }}/business"><input type="hidden" name="business_id" value="{{ b.id }}"><label>How do you know?<textarea name="note" rows="2" required minlength="10"></textarea></label><button>Add to its history</button></form></details>{% endif %}</div>{% endfor %}</section>{% endif %}
 
 {% if same and s.status != 'preparing' and not (next and next.main == 'choose') %}
 <section id="same">
@@ -156,7 +160,7 @@ Submissions team, Tarnfield Commercial Insurance{% else %}{{ draft.draft_body if
 {% for c in claims %}<tr><td>{{ c.loss_date or '–' }}</td><td>{{ c.description or '–' }}<small>{{ c.line or '' }}</small></td><td class="num">{{ c.paid|money if c.paid is not none else '–' }}</td><td class="num">{{ c.reserved|money if c.reserved is not none else '–' }}</td><td>{{ c.status or '–' }}</td><td>{{ src(c, 'Source') }}{% if c.check_result == 'unverified' %}<small class="warn">Not matched</small>{% endif %}</td></tr>{% endfor %}
 </tbody></table></div>{% else %}<p class="empty">{{ 'The loss runs show no claims.' if docs|selectattr('kind', 'equalto', 'loss_runs')|list else 'No loss runs in the file.' }}</p>{% endif %}</section>
 
-{% if s.receipt or requests|rejectattr('status', 'equalto', 'draft')|rejectattr('status', 'equalto', 'dropped')|list %}<section><h2>Messages to the broker</h2>{% if s.receipt %}<details class="big"><summary>{{ s.receipt.subject }} <span class="soft">automatic{{ '' if s.receipt.sent else ', not emailed' }}</span></summary><p class="pre">{{ s.receipt.body }}</p><p class="soft">{{ s.receipt.note }}{% if s.receipt.retry and s.receipt.tries < 5 %} It is tried again by itself.{% endif %}</p>{% if not s.receipt.sent and user.role == 'assistant' and not s.broker_email.endswith('.example') %}<form method="post" action="/s/{{ s.ref }}/reference"><button>Send again</button></form>{% endif %}</details>{% endif %}{% for r in requests if r.status in ('sent', 'replied') %}<details class="big"><summary>{{ r.final_subject }} <span class="soft">{{ r.sent_at|when }}{% if r.status == 'replied' %}, answered{% endif %}</span></summary><p class="pre">{{ r.final_body }}</p><p class="soft">Approved by {{ who[r.approved_by] }}. {{ r.delivery.note if r.delivery }}</p></details>{% endfor %}</section>{% endif %}
+{% if s.receipt or requests|rejectattr('status', 'equalto', 'draft')|rejectattr('status', 'equalto', 'dropped')|list %}<section><h2>Messages to the broker</h2>{% if s.receipt %}<details class="big"><summary>{{ s.receipt.subject }} <span class="soft">automatic{{ '' if s.receipt.sent else ', not emailed' }}</span></summary><p class="pre">{{ s.receipt.body }}</p><p class="soft">{{ s.receipt.note }}{% if s.receipt.retry and s.receipt.tries < 5 %} It is tried again by itself.{% endif %}</p>{% if not s.receipt.sent and user.role == 'assistant' and (can.assistant or s.status not in ('assistant', 'waiting_broker')) and not s.broker_email.endswith('.example') %}<form method="post" action="/s/{{ s.ref }}/reference"><button>Send again</button></form>{% endif %}</details>{% endif %}{% for r in requests if r.status in ('sent', 'replied') %}<details class="big"><summary>{{ r.final_subject }} <span class="soft">{{ r.sent_at|when }}{% if r.status == 'replied' %}, answered{% endif %}</span></summary><p class="pre">{{ r.final_body }}</p><p class="soft">Approved by {{ who[r.approved_by] }}. {{ r.delivery.note if r.delivery }}</p></details>{% endfor %}</section>{% endif %}
 {% endif %}
 
 <section><details class="fold"><summary>History</summary>

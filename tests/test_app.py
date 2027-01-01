@@ -1,8 +1,11 @@
 """The whole journey, on real files and a real database. Only Gemini is scripted."""
+import re
+
 import psycopg
 import pytest
 from conftest import person, run_all
 from fastapi.testclient import TestClient
+from psycopg.types.json import Jsonb
 
 from app import actions, agents, inbox, pipeline
 from app.actions import NotAllowed
@@ -172,6 +175,86 @@ def test_reviewer_challenge_makes_the_analyst_revise(world):
     assert one("select 1 from findings where submission_id=%s and source='reviewer'", [sid])
 
 
+def test_a_case_stays_with_the_assistant_who_took_it(world):
+    load("08-large-explained-loss")
+    s, maya, sam, tom = sub("08-large-explained-loss"), person("Maya"), person("Sam"), person("Tom")
+    if not one("select 1 from users where email='nina@tarnfield.example'"):  # people outlive a demo reset
+        actions.add_user(sam, "Nina Patel", "Underwriting assistant", "nina@tarnfield.example", "assistant", "long-enough-password")
+    nina = must("select * from users where email='nina@tarnfield.example'")
+    holder = lambda: must("select claimed_by from submissions where id=%s", [s["id"]])["claimed_by"]
+    actions.take(maya, s["ref"])
+    for blocked in (lambda: actions.take(nina, s["ref"]), lambda: actions.hand_over(nina, s["ref"], tom["id"], ""), lambda: actions.correct(nina, s["ref"], "revenue", "1", "From the form"),
+                    lambda: actions.add_files(nina, s["ref"], [], "A note for the file"), lambda: actions.ask_broker(nina, s["ref"], "Hello", "Please send the loss runs again.")):
+        with pytest.raises(NotAllowed, match="Maya Okafor has this case"):
+            blocked()
+    with pytest.raises(NotAllowed):  # only the super user moves a case
+        actions.reassign(nina, s["ref"], nina["id"], "I would like to have it")
+    for wrong in (tom["id"], maya["id"], 10**6):
+        with pytest.raises(NotAllowed):
+            actions.reassign(sam, s["ref"], wrong, "Maya is on leave today")
+    actions.reassign(sam, s["ref"], nina["id"], "Maya is on leave today")
+    assert holder() == nina["id"]
+    with pytest.raises(NotAllowed, match="Nina Patel has this case"):
+        actions.hand_over(maya, s["ref"], tom["id"], "")
+    actions.reassign(sam, s["ref"], None, "Nina has too many cases")
+    assert holder() is None
+    actions.hand_over(maya, s["ref"], tom["id"], "")  # working on a free case takes it
+    actions.decide(tom, s["ref"], "return", "Please confirm the fryer line was removed.")
+    assert holder() == maya["id"]  # it comes back to the same person
+    assert [(e["action"], e["detail"].get("to")) for e in q("select action, detail from audit_events where submission_id=%s and action in ('Took the case','Moved the case') order by id", [s["id"]])] \
+        == [("Took the case", None), ("Moved the case", "Nina Patel"), ("Moved the case", "nobody"), ("Took the case", None)]
+
+
+def test_two_people_at_the_same_moment_never_both_get_a_case(world):
+    from concurrent.futures import ThreadPoolExecutor
+    load("08-large-explained-loss")
+    s, sam = sub("08-large-explained-loss"), person("Sam")
+    people = [person("Maya")]
+    for n in range(4):
+        if not one("select 1 from users where email=%s", [f"rush{n}@tarnfield.example"]):
+            actions.add_user(sam, f"Rush {n}", "Underwriting assistant", f"rush{n}@tarnfield.example", "assistant", "long-enough-password")
+        people.append(must("select * from users where email=%s", [f"rush{n}@tarnfield.example"]))
+
+    def grab(p):
+        try:
+            actions.take(p, s["ref"])
+            return p["id"]
+        except NotAllowed:
+            return None
+    for _ in range(15):
+        q("update submissions set claimed_by=null where id=%s", [s["id"]])
+        with ThreadPoolExecutor(5) as pool:
+            got = [x for x in pool.map(grab, people) if x]
+        assert got == [must("select claimed_by from submissions where id=%s", [s["id"]])["claimed_by"]]
+    q("update users set active=false where email like 'rush%%'")
+    assert must("select count(*) n from audit_events where submission_id=%s and action='Took the case'", [s["id"]])["n"] == 15
+
+
+def test_a_case_someone_has_shows_colleagues_no_buttons(world):
+    load("08-large-explained-loss", "13-word-and-shared-link")
+    s, sam = sub("13-word-and-shared-link"), signed_in("Sam")
+    q("update submissions set receipt=%s, broker_email='someone@gmail.com', business_id=null, business_link=null where id=%s", [Jsonb({"sent": False, "subject": "Receipt", "body": "x", "note": "Not sent", "tries": 9, "retry": False}), s["id"]])
+    q("update extracted_values set value=null, check_result='missing' where submission_id=%s and field='tax_id'", [s["id"]])
+    maya = signed_in("Maya")
+    forms = lambda c: set(re.findall(rf'action="/s/{s["ref"]}/([a-z-]+)"', c.get(f"/s/{s['ref']}").text))
+    assert forms(maya) == {"take"} and forms(sam) == {"reassign"}
+    assert maya.post(f"/s/{s['ref']}/take").status_code == 303
+    assert {"ask", "hand-over", "files", "correct", "settle", "business", "reference"} <= forms(maya) and "take" not in forms(maya)
+    nina = one("select id from users where email='nina@tarnfield.example'") or {"id": actions.add_user(person("Sam"), "Nina Patel", "Underwriting assistant", "nina@tarnfield.example", "assistant", "long-enough-password")}
+    for bad in ("", "x", "99999999999999999999", "\u00b2", str(person("Tom")["id"])):
+        sam.post(f"/s/{s['ref']}/reassign", data={"to": bad, "note": "Maya is on leave today"})
+        assert must("select claimed_by from submissions where id=%s", [s["id"]])["claimed_by"] == person("Maya")["id"], bad
+    sam.post(f"/s/{s['ref']}/reassign", data={"to": str(nina["id"]), "note": "Maya is on leave today"})
+    assert forms(maya) == set() and "With assistant, Nina Patel" in maya.get(f"/s/{s['ref']}").text
+    for path, data in (("ask", {"subject": "Hi", "body": "Please send the loss runs."}), ("hand-over", {"underwriter_id": person("Tom")["id"], "note": "Please decide this one"}), ("correct", {"field": "revenue", "value": "5", "note": "On the form"}),
+                       ("rerun", {}), ("reference", {}), ("take", {}), ("reassign", {"to": "nobody", "note": "Giving it back now"})):
+        maya.post(f"/s/{s['ref']}/{path}", data=data)
+    now = must("select * from submissions where id=%s", [s["id"]])
+    assert (now["status"], now["stage"], now["claimed_by"], now["round"]) == (s["status"], s["stage"], nina["id"], s["round"])
+    titles = re.findall(r"<h2>([^<]+?) <span", maya.get("/work").text)
+    assert "With other assistants" in titles and "Your cases" not in titles
+
+
 def test_reviewer_sees_what_our_own_systems_returned(world):
     load("06-class-code-conflict", "01-clean-manufacturer")
     def prompt(key):
@@ -282,9 +365,14 @@ def test_next_action_is_at_the_top_for_whoever_acts(world):
         assert page.count('id="next"') == 1 and page.index('id="next"') < page.index("What the agents think")
         return page[page.index('id="next"'):page.index("What the agents think")]
 
+    page = maya.get(f"/s/{clean}").text
+    assert "Take this case" in page and 'id="next"' not in page
+    for ref in (clean, unclear):
+        maya.post(f"/s/{ref}/take")
     assert "Next: pass it to an underwriter" in top(maya, clean) and f"/s/{clean}/hand-over" in top(maya, clean)
     assert "Next: ask the broker" in top(maya, unclear) and f"/s/{unclear}/ask" in top(maya, unclear)
     assert "An assistant is getting this ready" in top(tom, clean) and "<form" not in top(tom, clean)
+    assert "With assistant, Maya Okafor" in sam.get(f"/s/{clean}").text and f"/s/{clean}/reassign" in sam.get(f"/s/{clean}").text
     maya.post(f"/s/{clean}/hand-over", data={"underwriter_id": person("Tom")["id"]})
     assert "Next: make your decision" in top(tom, clean) and f"/s/{clean}/decide" in top(tom, clean)
     assert "Tom Reyes is deciding" in top(sam, clean) and "<form" not in top(sam, clean)
@@ -494,6 +582,7 @@ def test_choosing_through_the_browser(world):
     first, second, word = sub("01-clean-manufacturer"), sub("07-duplicate"), sub("13-word-and-shared-link")
     c = signed_in("Maya")
     assert "Cover starts" in c.get("/work").text
+    c.post(f"/s/{first['ref']}/take"), c.post(f"/s/{word['ref']}/take")
     page = c.get(f"/s/{first['ref']}").text
     assert "Keep the chosen broker, close the other file" in page and 'data-open="pass"' not in page and 'data-open="files"' not in page
     r = c.post(f"/s/{first['ref']}/choose", data={"other": second["ref"], "keep": first["ref"], "note": "Signed letter names Harbor & Pine"})
@@ -562,6 +651,7 @@ def test_a_duplicate_is_read_but_not_analysed_until_a_person_chooses(world):
         with pytest.raises(NotAllowed):
             refused()
     c = signed_in("Maya")
+    c.post(f"/s/{second['ref']}/take")
     assert "The agents analyse this file only if you keep it" in c.get(f"/s/{second['ref']}").text and c.get("/work").text.count("Choose a broker first") == 2  # both are paused
     assert "Paused: an assistant must choose" in signed_in("Sam").get(f"/s/{second['ref']}").text
     assert "Waiting for a choice of broker" in signed_in("Sam").get("/admin/quality").text
@@ -584,6 +674,7 @@ def test_a_held_duplicate_is_analysed_once_an_underwriter_has_the_other(world):
     run_all()
     now = sub("07-duplicate")
     assert (now["stage"], now["status"]) == ("done", "assistant") and open_points(second["id"])
+    actions.take(maya, second["ref"])
     assert "Next: pass it to the underwriter" in signed_in("Maya").get(f"/s/{second['ref']}").text  # not hers to choose any more
     assert "Decide something else" in signed_in("Tom").get(f"/s/{first['ref']}").text
     assert "Keep the chosen broker" in signed_in("Tom").get(f"/s/{first['ref']}").text

@@ -77,9 +77,45 @@ def not_automatic(user: dict, email_id: int):
 
 # --- underwriting assistant -------------------------------------------------------------------------------------------
 
+def take(user: dict, ref: str):
+    """An assistant takes a case, and it stays with them. Then the person who did the work is always the one it was assigned to."""
+    need(user, "assistant")
+    _mine(user, _case(ref, "assistant", "waiting_broker"))
+
+
+def _mine(user: dict, s: dict):
+    """Only the assistant who has a case may work on it. Working on a free one takes it, so that no step is ever done by someone it is not assigned to."""
+    if user["role"] != "assistant" or s["claimed_by"] == user["id"] or s["status"] not in ("assistant", "waiting_broker"):
+        return
+    with tx() as c:
+        if one("update submissions set claimed_by=%s where id=%s and claimed_by is null returning id", [user["id"], s["id"]], c):
+            audit(user, "Took the case", submission=s["id"], c=c)
+            return
+    has = one("select u.name from submissions s join users u on u.id=s.claimed_by where s.id=%s", [s["id"]])
+    if has:
+        raise NotAllowed(f"{has['name']} has this case. The platform administrator can move it to you.")
+
+
+def reassign(user: dict, ref: str, to: int | None, note: str):
+    """For leave, or a case taken by mistake. to: nobody puts it back in the shared list."""
+    need(user, "super")
+    s, note = _case(ref, "preparing", "assistant", "waiting_broker"), _reason(note)
+    new = one("select * from users where id=%s and role='assistant' and active", [to]) if to else None
+    if to and not new:
+        raise NotAllowed("Choose an assistant.")
+    old = one("select name from users where id=%s", [s["claimed_by"]])
+    if s["claimed_by"] == to:
+        raise NotAllowed("The case is already there. Choose someone else.")
+    with tx() as c:
+        if not one("update submissions set claimed_by=%s where id=%s and claimed_by is not distinct from %s returning id", [to, s["id"], s["claimed_by"]], c):
+            raise NotAllowed("Someone just took or moved this case. Reload the page to see who has it.")
+        audit(user, "Moved the case", submission=s["id"], detail={"from": old["name"] if old else "nobody", "to": new["name"] if new else "nobody", "why": note}, c=c)
+
+
 def correct(user: dict, ref: str, field: str, value: str, note: str):
     need(user, "assistant")
     s = _case(ref, "assistant", "waiting_broker")
+    _mine(user, s)
     if field not in FIELDS and field != "total_insured_value":
         raise NotAllowed("There is no such detail.")
     value, note = value.strip(), _reason(note, 5)
@@ -122,6 +158,7 @@ def correct(user: dict, ref: str, field: str, value: str, note: str):
 def settle(user: dict, ref: str, finding_id: int, note: str):
     need(user, "assistant", "underwriter", "authority")
     s = _case(ref, *{"assistant": ("assistant", "waiting_broker"), "underwriter": ("underwriter",), "authority": ("referred",)}[user["role"]])
+    _mine(user, s)
     note = _reason(note, 5)
     if one("select 1 from findings where id=%s and source='rule' and title like 'Same business as %%'", [finding_id]):
         raise NotAllowed("Choose which submission goes on, so that the other one is closed too.")
@@ -137,6 +174,7 @@ def choose_broker(user: dict, ref: str, other_ref: str, keep: str, note: str) ->
     s, note = _case(ref, *mine), _reason(note)
     if user["role"] == "underwriter" and s["owner_id"] != user["id"]:
         raise NotAllowed("This submission is assigned to another underwriter.")
+    _mine(user, s)
     other = next((x for x in pipeline.similar(s["id"]) if x["ref"] == other_ref and x["relation"] == "duplicate"), None)
     if not other or keep not in (ref, other_ref):
         raise NotAllowed("That submission has moved on since you opened this page. Reload it to see where things are.")
@@ -144,6 +182,7 @@ def choose_broker(user: dict, ref: str, other_ref: str, keep: str, note: str) ->
         raise NotAllowed(f"The agents are still reading {other_ref}. Wait until both can be compared.")
     if user["role"] == "assistant" and other["status"] in ("underwriter", "referred"):
         raise NotAllowed(f"{other_ref} is already with {'an underwriter' if other['status'] == 'underwriter' else 'higher authority'}, so they choose. Pass this one on, or ask them.")
+    _mine(user, must("select * from submissions where id=%s", [other["id"]]))  # one of the two is closed, so a colleague may not have it
     keeps, closes = (s, other) if keep == ref else (other, s)
     closes["other"] = other["other_broker"]
     with tx() as c:
@@ -177,7 +216,7 @@ def _bring_files(c, keep: int, close: int) -> list[str]:
 def reopen(user: dict, ref: str, note: str):
     need(user, "assistant")
     s, note = _case(ref, "closed"), _reason(note)
-    q("update submissions set status='assistant', closed_reason=null where id=%s", [s["id"]])
+    q("update submissions set status='assistant', closed_reason=null, claimed_by=%s where id=%s", [user["id"], s["id"]])
     audit(user, "Reopened", submission=s["id"], detail={"reason": note})
     for x in pipeline.similar(s["id"]):  # the earlier choice no longer stands, so the other side is paused again
         if x["status"] in pipeline.OPEN:
@@ -192,6 +231,7 @@ def add_files(user: dict, ref: str, files: list[tuple[str, bytes]], note: str) -
     """Files a person fetched themselves, for example from a link, or an answer typed in the note. They go through the same checks as any email. -> the email they are saved as"""
     need(user, "assistant")
     s = _case(ref, "assistant", "waiting_broker")
+    _mine(user, s)
     if not files and len(note.strip()) < 5:
         raise NotAllowed("Add at least one file, or write the broker's answer in the note.")
     return inbox.store(provider_id=f"upload:{uuid4()}", source="upload", from_name=user["name"], from_addr=s["broker_email"], subject=f"[{ref}] {'Files' if files else 'Note'} added by {user['name']}", body=note.strip() or "Files added by hand.", files=files, actor=user) or 0
@@ -201,6 +241,7 @@ def send_reference(user: dict, ref: str) -> dict:
     """The automatic email with the reference did not go out, and a person tries again."""
     need(user, "assistant")
     s = _case(ref)
+    _mine(user, s)
     if not s["receipt"] or s["receipt"]["sent"]:
         raise NotAllowed("There is no unsent reference email here.")
     if inbox.is_preview():
@@ -212,6 +253,7 @@ def send_reference(user: dict, ref: str) -> dict:
 def rerun(user: dict, ref: str):
     need(user, "assistant")
     s = _case(ref, "assistant", "waiting_broker")
+    _mine(user, s)
     if pipeline.waits_for_choice(s["id"]):
         raise NotAllowed("Another broker sent this business too. Choose which submission to work with, then the agents analyse that one.")
     guide = must("select max(version) v from guide_versions")["v"]
@@ -222,6 +264,7 @@ def rerun(user: dict, ref: str):
 def ask_broker(user: dict, ref: str, subject: str, body: str) -> dict:
     need(user, "assistant")
     s = _case(ref, "assistant")
+    _mine(user, s)
     subject, body = subject.strip()[:300], _reason(body, 20)
     if f"[{ref}]" not in subject:
         subject = f"[{ref}] {subject}"
@@ -255,6 +298,7 @@ def ask_broker(user: dict, ref: str, subject: str, body: str) -> dict:
 def hand_over(user: dict, ref: str, underwriter_id: int, note: str):
     need(user, "assistant")
     s = _case(ref, "assistant", "waiting_broker")
+    _mine(user, s)
     uw = one("select * from users where id=%s and role='underwriter' and active", [underwriter_id])
     if not uw:
         raise NotAllowed("Choose an underwriter.")
@@ -341,6 +385,7 @@ def same_as_business(user: dict, ref: str, business_id: int, note: str):
     """There was no tax ID, and a person says which business this is."""
     need(user, "assistant", "underwriter", "authority")
     s, note = _case(ref), _reason(note)
+    _mine(user, s)
     if business_id not in {b["id"] for b in history.maybe(s["id"])}:
         raise NotAllowed("That business does not match this submission any more. Reload the page.")
     history.confirm(user, s["id"], business_id, note)

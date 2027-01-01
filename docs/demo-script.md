@@ -22,7 +22,11 @@ Sign in as **Maya Okafor**. Screen: Work.
 
 > This is the underwriting assistant's list. For each business I can see the value, what the agents recommend, what is still open and when the broker needs an answer.
 
-Open **Coppergate Properties**. Select one of the sources.
+Open **Coppergate Properties** and press **Take this case**.
+
+> Several assistants share this list, so Maya takes the case first. It stays with her, and nobody else can work on it.
+
+Select one of the sources.
 
 > The application and the schedule of values do not agree. Every value has a source, and clicking it shows the exact words in the document. The request to the broker is drafted, but nothing goes out until a person approves it.
 
@@ -38,7 +42,7 @@ Then open **Quillfeather Plastics**.
 
 ## 4. Same business twice (45 seconds)
 
-Open **Larkfield Precision Components**.
+Open **Larkfield Precision Components** and take it.
 
 > Two brokers sent the same business, so both files are paused until a person chooses. Neither broker learns about the other.
 

@@ -222,14 +222,14 @@ def signout(request: Request):
 
 # --- queues ------------------------------------------------------------------------------------------------------------
 
-QUEUE = """select s.*, (s.received_at at time zone 'America/New_York')::date received_on, s.effective - (now() at time zone 'America/New_York')::date starts_in, u.name owner, r.outcome recommended, r.summary,
+QUEUE = """select s.*, (s.received_at at time zone 'America/New_York')::date received_on, s.effective - (now() at time zone 'America/New_York')::date starts_in, u.name owner, h.name claimer, r.outcome recommended, r.summary,
     (select count(*) from findings f where f.submission_id=s.id and f.round=s.round and f.severity='stop' and f.resolved_at is null) stops,
     (select count(*) from findings f where f.submission_id=s.id and f.round=s.round and f.severity='check' and f.resolved_at is null) checks,
     exists (select 1 from findings f where f.submission_id=s.id and f.round=s.round and f.source='rule' and f.kind='duplicate' and starts_with(f.title, 'Same business as') and f.resolved_at is null) must_choose,
     exists (select 1 from findings f where f.submission_id=s.id and f.round=s.round and f.source='rule' and f.kind='duplicate' and starts_with(f.title, 'Same business as') and not starts_with(f.detail, 'The same broker') and f.resolved_at is null) two_brokers,
     (select d.outcome from decisions d where d.submission_id=s.id order by d.id desc limit 1) decided,
     (select d.created_at from decisions d where d.submission_id=s.id order by d.id desc limit 1) decided_at
-  from submissions s left join users u on u.id=s.owner_id
+  from submissions s left join users u on u.id=s.owner_id left join users h on h.id=s.claimed_by
   left join lateral (select outcome,summary from recommendations where submission_id=s.id order by id desc limit 1) r on true"""
 
 
@@ -261,7 +261,10 @@ def work(request: Request, user: Person):
     def group(key: str, where: str, params: list = [], **kw) -> dict:
         return queue(request, key, where, params, **kw)
     if user["role"] == "assistant":
-        groups = [("Ready for you", "Most urgent first.", group("ready", "s.status='assistant'")),
+        mine = group("mine", "s.status='assistant' and s.claimed_by=%s", [user["id"]])
+        groups = [("Your cases", "", mine)] if mine["total"] else []
+        groups += [("Ready for you", "Most urgent first.", group("ready", "s.status='assistant' and s.claimed_by is null")),
+                  ("With other assistants", "", group("theirs", "s.status='assistant' and s.claimed_by<>%s", [user["id"]])),
                   ("Agents are reading", "", group("reading", "s.status='preparing'")),
                   ("Waiting for the broker", "Replies are added automatically.", group("waiting", "s.status='waiting_broker'")),
                   ("Passed on or closed", "", group("done", "s.status in ('underwriter','referred','quoted','declined','closed')", order="s.id desc", size=10))]
@@ -320,11 +323,14 @@ def submission(request: Request, ref: str, user: Person):
     uws = q("select * from users where role='underwriter' and active order by tiv_limit")
     fit = next((u["id"] for u in uws if c["s"]["tiv"] is not None and u["tiv_limit"] >= c["s"]["tiv"]), uws[-1]["id"] if uws else None)
     s = c["s"]
-    can = {"assistant": user["role"] == "assistant" and s["status"] in ("assistant", "waiting_broker"),
+    early = s["status"] in ("assistant", "waiting_broker")
+    can = {"assistant": user["role"] == "assistant" and early and s["claimed_by"] == user["id"],
+           "take": user["role"] == "assistant" and early and not s["claimed_by"],
+           "assign": user["role"] == "super" and (early or s["status"] == "preparing"),
            "decide": (user["role"] == "underwriter" and s["status"] == "underwriter" and s["owner_id"] == user["id"]) or (user["role"] == "authority" and s["status"] == "referred")}
     can["choose"] = can["assistant"] or can["decide"]
     over = user["role"] == "underwriter" and user["tiv_limit"] is not None and (s["tiv"] is None or s["tiv"] > user["tiv_limit"])
-    extra = {"business": one("select * from businesses where id=%s", [s["business_id"]]), "maybe": history.maybe(s["id"])}
+    extra = {"assistants": q("select id,name from users where role='assistant' and active order by name") if can["assign"] else [], "business": one("select * from businesses where id=%s", [s["business_id"]]), "maybe": history.maybe(s["id"])}
     same, links = same_business(c), pipeline.unopened_links(s["id"])
     stops = [f for f in c["findings"] if f["severity"] == "stop" and not f["resolved_at"]]
     draft = next((r for r in reversed(c["requests"]) if r["status"] == "draft"), None)
@@ -382,6 +388,8 @@ def next_step(user: dict, c: dict, can: dict, over: bool, same: list, links: lis
         else:
             text, why, main = "Next: pass it to an underwriter", f"{suggest} An underwriter decides.", "pass"
         return {"text": text, "why": why, "main": main, "actions": actions_, "pair": pair, "two": two}
+    if user["role"] == "assistant" and s["status"] in ("assistant", "waiting_broker"):
+        return None  # free, with a button to take it, or a colleague has it and the status says who
     wait = {"assistant": "An assistant is getting this ready", "waiting_broker": "Waiting for the broker's reply", "underwriter": f"{s['owner']} is deciding", "referred": "A higher authority is deciding"}.get(s["status"])
     if wait and s["stage"] == "hold" and s["status"] == "assistant":
         return {"text": "Paused: an assistant must choose between two brokers", "why": "Both sent this business. The agents analyse only the one that is kept.", "main": None, "actions": []}
@@ -415,6 +423,22 @@ def record_json(ref: str, user: Person):
     return Response(json.dumps(c, indent=2, default=str, ensure_ascii=False), media_type="application/json", headers={"Content-Disposition": f'attachment; filename="{c["s"]["ref"]}-record.json"'})
 
 
+
+
+@app.post("/s/{ref}/take")
+def do_take(request: Request, ref: str, user: Person):
+    actions.take(user, ref)
+    flash(request, f"{ref} is yours now.")
+    return go(f"/s/{ref}")
+
+
+@app.post("/s/{ref}/reassign")
+def do_reassign(request: Request, ref: str, user: Person, to: Text = "", note: Text = ""):
+    if to != "nobody" and not re.fullmatch(r"[0-9]{1,9}", to):
+        raise NotAllowed("Choose an assistant.")
+    actions.reassign(user, ref, None if to == "nobody" else int(to), note)
+    flash(request, f"{ref} was moved.")
+    return go(f"/s/{ref}")
 
 
 @app.post("/s/{ref}/correct")

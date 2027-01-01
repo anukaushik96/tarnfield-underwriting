@@ -232,6 +232,7 @@ def test_the_same_broker_sending_twice_is_not_two_brokers(world, monkeypatch):
     first, second = q("select * from submissions order by id")
     assert (first["stage"], second["stage"]) == ("done", "done")  # the second one may hold what was missing, so it does not wait
     c = signed_in("Maya")
+    c.post(f"/s/{second['ref']}/take")
     text = c.get(f"/s/{second['ref']}").text
     assert "The same broker sent this business twice" in text and "Two brokers" not in text and "signed letter" not in text and "Another broker" not in text
     assert c.get("/work").text.count("Sent twice: choose one") == 2
