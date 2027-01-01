@@ -108,7 +108,9 @@ def page(request: Request, name: str, user: dict | None = None, **ctx) -> HTMLRe
     return templates.TemplateResponse(request, name, {"user": user, "flash": flash, "held_count": held, "path": request.url.path, **ctx})
 
 
-def flash(request: Request, text: str):
+def flash(request: Request, text: str, held: str = ""):
+    """held: a page under Held email to link to, such as /held/12. It is kept on a second line, which base.html shows as a link."""
+    text += f"\n{held}" if held else ""
     q("update sessions set flash=%s where token_hash=%s", [text, _hash(request.cookies.get(COOKIE, ""))])
 
 
@@ -605,8 +607,13 @@ def new_post(request: Request, user: Annotated[dict, role("assistant")], broker_
         raise NotAllowed("Add at least one file.")
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", broker_email.strip()):
         raise NotAllowed("Enter the broker's email address.")
-    inbox.store(provider_id=f"upload:{uuid4()}", source="upload", from_name=broker_name.strip(), from_addr=broker_email.strip(), subject=subject or "Added by hand", body=note, files=got, actor=user)
-    flash(request, "Added. It is checked first, then the agents read it.")
+    i = inbox.store(provider_id=f"upload:{uuid4()}", source="upload", from_name=broker_name.strip(), from_addr=broker_email.strip(), subject=subject or "Added by hand", body=note, files=got, actor=user)
+    m = pipeline.check_upload(i) if i else None
+    if m and m["verdict"] == "held":
+        first = next((x["ref"] for x in m["signals"] if x["id"] == "repeat"), None)
+        flash(request, f"This business is already here as {first}, so this is held as a repeat." if first else "Added, but it is held for a check first.", f"/held/{m['id']}")
+    else:
+        flash(request, "Added. The agents read it next.")
     return go("/work")
 
 
@@ -658,8 +665,17 @@ def admin(request: Request, user: Annotated[dict, role("super")]):
 
 @app.post("/admin/samples")
 def admin_samples(request: Request, user: Annotated[dict, role("super")], keys: Annotated[list[str], Form()] = []):
-    n = inbox.load_samples(keys, user)
-    flash(request, f"{n} sample{'' if n == 1 else 's'} added to the inbox. The agents work through them one or two at a time." if n else "!Choose at least one sample.")
+    added = inbox.load_samples(keys, user)
+    n, firsts = len(added), pipeline.repeats(added)
+    if not n:
+        flash(request, "!Choose at least one sample.")
+        return go("/admin")
+    text = f"{n} sample{'' if n == 1 else 's'} added to the inbox. "
+    if len(firsts) < n:
+        text += f"{len(firsts)} of them will be held, because the business is already here. The agents work through the rest one or two at a time." if firsts else "The agents work through them one or two at a time."
+    else:
+        text += f"This business is already here as {firsts[0]['ref']}, so it will be held as a repeat." if n == 1 else "These businesses are already here, so they will be held as repeats."
+    flash(request, text, "/held" if firsts else "")
     return go("/admin")
 
 

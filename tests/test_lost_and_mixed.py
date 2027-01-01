@@ -768,3 +768,39 @@ def test_next_years_form_is_not_a_repeat_however_the_date_is_written(world, monk
     e = mail("b", "Larkfield", files=[APPLICATION])
     run_all()
     assert verdict(e) == ("held" if held else "clear")
+
+
+def test_adding_a_business_again_by_hand_says_that_it_is_held(world):
+    def add(c, name, files):
+        c.post("/new", data={"broker_name": "Rae", "broker_email": "rae@harborpine.com"}, files=[("files", f) for f in files])
+        m = must("select id, verdict from emails order by id desc limit 1")
+        return m["verdict"], m["id"], c.get("/work").text
+    maya = signed_in("Maya")
+    now, _, page = add(maya, "first", [APPLICATION])
+    first = must("select * from submissions")  # opened at once: no agent is needed to check a colleague's files
+    assert now == "clear" and "The agents read it next" in page and 'href="/held/' not in page
+    now, i, page = add(maya, "again", [APPLICATION, LOSS_RUNS])
+    assert now == "held" and f"already here as {first['ref']}" in page and f'href="/held/{i}">Open it' in page and "agents read it" not in page
+    assert "already here as" not in maya.get("/work").text  # said once
+    now, i, page = add(maya, "unsafe", [("run.exe", b"MZ\x90")])
+    assert now == "held" and "held for a check" in page and f"/held/{i}" in page
+    run_all()
+    assert only_one() and must("select stage from submissions")["stage"] == "done"
+
+
+def test_loading_a_sample_again_says_that_it_is_held(world):
+    sam = signed_in("Sam")
+
+    def load_again(*keys):
+        sam.post("/admin/samples", data={"keys": list(keys)})
+        page = sam.get("/admin").text
+        run_all()
+        return page
+    page = load_again("01-clean-manufacturer")
+    assert "1 sample added" in page and "The agents work through them" in page and "Open Held email" not in page
+    page = load_again("01-clean-manufacturer")
+    assert f"already here as {must('select ref from submissions')['ref']}" in page and "Open Held email" in page and "agents work through" not in page
+    page = load_again("01-clean-manufacturer", "04-excluded-operations")
+    assert "1 of them will be held" in page and "the rest" in page
+    assert "will be held as repeats" in load_again("01-clean-manufacturer", "04-excluded-operations")
+    assert must("select count(*) n from submissions")["n"] == 2 and must("select count(*) n from emails where verdict='held'")["n"] == 4

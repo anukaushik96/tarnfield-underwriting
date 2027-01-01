@@ -49,6 +49,14 @@ def tick() -> dict:
     return {"did": None, "note": note}
 
 
+def check_upload(email_id: int) -> dict:
+    """Files a colleague adds need no agent to be checked, so it happens at once and the page can say what came of it. -> the email"""
+    row = one(f"update emails set lease_until=now()+interval '{LEASE}', attempts=attempts+1 where id=%s and source='upload' and verdict='pending' and (lease_until is null or lease_until < now()) returning id, attempts", [email_id])
+    if row:
+        _guarded(lambda: screen(email_id), "emails", row)
+    return must("select id, verdict, signals from emails where id=%s", [email_id])
+
+
 def _put_back_stranded():
     """An approved email always has a submission: both are saved together. Ones approved before that was true, whose submission
     could not be saved, go back in line, or back to the person who released them."""
@@ -293,6 +301,16 @@ def _unclear(m: dict, about: list[dict], parsed: list) -> dict | None:
     else:
         return None
     return {"level": "note", "id": "unclear", "refs": refs, "finished": len(refs) == 1 and about[0]["status"] in FINISHED, "title": title, "detail": detail}
+
+
+def repeats(email_ids: list[int]) -> list[dict]:
+    """The submissions that these emails, still waiting for the Security agent, are a second copy of."""
+    found = []
+    for i in email_ids:
+        m = inbox.load(i)
+        if first := _sent_before(None, m, [(f, docs.parse(f["content"], f["mime"])) for f in m["files"]]):
+            found.append(first)
+    return found
 
 
 def to_place(m: dict) -> bool:
