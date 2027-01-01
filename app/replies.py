@@ -15,7 +15,7 @@ _TITLES = {"account", "executive", "manager", "director", "president", "vice", "
 
 def _split(body: str) -> tuple[str, str]:
     """-> what stands above the first quoted or forwarded message, and the rest."""
-    text = re.sub(r"(?im)^[ \t]*on\b[^\n]{6,120}(?:\n[^\n]{0,120})?\bwrote:[ \t]*$", "\x01", body.replace("\r\n", "\n"))
+    text = re.sub(r"(?im)^[ \t]*on\b[^\n]{6,300}(?:\n[^\n]{0,200})?\bwrote:[ \t]*$", "\x01", body.replace("\r\n", "\n"))
     text = re.sub(r"(?im)^\s*-{2,}\s*(?:original|forwarded) message\s*-{2,}\s*$|^\s*begin forwarded message:\s*$|^\s*_{8,}\s*$|^\s*from:[^\n]*\n(?=\s*(?:sent|date|to|cc|subject):)", "\x01\n", text)
     before, _, after = text.partition("\x01")
     return before, after
@@ -37,6 +37,8 @@ def _own_words(body: str, earlier: str) -> str:
     old, old_lines = plain(earlier), {plain(x) for x in earlier.splitlines()}
     below = [x for x in after.replace("\x01", "").splitlines() if not x.lstrip().startswith(">") and not re.match(r"\s*(from|sent|to|cc|date|subject|reply-to|importance):", x, re.I)
              and not (plain(x) in old_lines or len(plain(x)) >= 25 and plain(x) in old)]
+    if (rest := plain("".join(below))) and rest in old:  # all of it is ours, only the line breaks moved
+        below = []
     return "\n".join([x for x in before.splitlines() if not x.lstrip().startswith(">")] + below)
 
 
@@ -65,6 +67,15 @@ def only_thanks(m: dict, asked: bool, earlier: str = "", names: str = "") -> boo
         if any(w not in known and not (len(w) >= 4 and w in own) for w in words):
             return False
     return True
+
+
+def brings_files(m: dict) -> bool:
+    """Is there anything to read: an attachment, or a link to shared files? Small pictures are the logos of a signature."""
+    return any(not small_picture(f["mime"], f["content"]) for f in m["files"]) or bool(phishing.shared_files(m["body"], m["html"]))
+
+
+def small_picture(mime: str, content: bytes) -> bool:
+    return mime.startswith("image/") and len(content) <= 100_000
 
 
 def _logo(f: dict) -> bool:

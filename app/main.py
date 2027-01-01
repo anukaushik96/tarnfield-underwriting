@@ -419,7 +419,13 @@ def do_reopen(request: Request, ref: str, user: Person, note: Text = ""):
 @app.post("/s/{ref}/files")
 def do_files(request: Request, ref: str, user: Person, note: Text = "", files: Annotated[list[UploadFile], File()] = []):
     actions.add_files(user, ref, [(f.filename or "file", f.file.read()) for f in files if f.filename], note)
-    flash(request, "Added. The files are checked first, then the agents read the whole submission again.")
+    flash(request, "Added. It is checked first, then the agents read the whole submission again.")
+    return go(f"/s/{ref}")
+
+
+@app.post("/s/{ref}/reference")
+def do_reference(request: Request, ref: str, user: Person):
+    flash(request, actions.send_reference(user, ref)["note"])
     return go(f"/s/{ref}")
 
 
@@ -565,8 +571,9 @@ def held(request: Request, user: Annotated[dict, role("assistant", "super")]):
 @app.get("/held/{email_id}")
 def held_one(request: Request, email_id: int, user: Annotated[dict, role("assistant", "super")]):
     m = must("select e.*, u.name reviewer from emails e left join users u on u.id=e.reviewed_by where e.id=%s", [email_id])
+    unclear = next((x for x in m["signals"] if x["id"] == "unclear"), None)
     return page(request, "held_one.html", user, m=m, text=m["body"].strip() or phishing.html_to_text(m["html"]), links=phishing.links_in(m["body"], m["html"]), files=q("select id,filename,mime,size from documents where email_id=%s order by id", [email_id]),
-                unclear=next((x for x in m["signals"] if x["id"] == "unclear"), None), automatic=m["verdict"] == "rejected" and not m["reviewed_by"] and m["reviewed_reason"] == inbox.AUTOMATIC)
+                unclear=unclear, about=q("select s.ref, s.status, u.name owner from submissions s left join users u on u.id=s.owner_id where s.ref = any(%s) order by s.id", [unclear["refs"]]) if unclear else [], automatic=m["verdict"] == "rejected" and not m["reviewed_by"] and m["reviewed_reason"] == inbox.AUTOMATIC)
 
 
 @app.post("/held/{email_id}")

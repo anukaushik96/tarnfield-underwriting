@@ -183,12 +183,24 @@ def reopen(user: dict, ref: str, note: str):
 
 
 def add_files(user: dict, ref: str, files: list[tuple[str, bytes]], note: str):
-    """Files a person fetched themselves, for example from a link. They go through the same checks as any email."""
+    """Files a person fetched themselves, for example from a link, or an answer typed in the note. They go through the same checks as any email."""
     need(user, "assistant")
     s = _case(ref, "assistant", "waiting_broker")
-    if not files:
-        raise NotAllowed("Add at least one file.")
-    inbox.store(provider_id=f"upload:{uuid4()}", source="upload", from_name=user["name"], from_addr=s["broker_email"], subject=f"[{ref}] Files added by {user['name']}", body=note.strip() or "Files added by hand.", files=files, actor=user)
+    if not files and len(note.strip()) < 5:
+        raise NotAllowed("Add at least one file, or write the broker's answer in the note.")
+    inbox.store(provider_id=f"upload:{uuid4()}", source="upload", from_name=user["name"], from_addr=s["broker_email"], subject=f"[{ref}] {'Files' if files else 'Note'} added by {user['name']}", body=note.strip() or "Files added by hand.", files=files, actor=user)
+
+
+def send_reference(user: dict, ref: str) -> dict:
+    """The automatic email with the reference did not go out, and a person tries again."""
+    need(user, "assistant")
+    s = _case(ref)
+    if not s["receipt"] or s["receipt"]["sent"]:
+        raise NotAllowed("There is no unsent reference email here.")
+    if inbox.is_preview():
+        raise NotAllowed("This is a preview, and previews never send email. Do this in the live app.")
+    audit(user, "Asked to send the reference again", submission=s["id"])
+    return inbox.deliver_receipt(s["id"])
 
 
 def rerun(user: dict, ref: str):
@@ -213,6 +225,8 @@ def ask_broker(user: dict, ref: str, subject: str, body: str) -> dict:
         raise NotAllowed("This message uses something from our own history of this business, such as an earlier name or decision. Ask openly instead: every name used under this tax ID, and loss runs from every insurer.")
     draft = one("select * from broker_requests where submission_id=%s and status='draft' order by id desc limit 1", [s["id"]])
     origin = must("select message_id, source from emails where id=%s", [s["email_id"]])
+    if inbox.is_preview() and origin["source"] == "email":  # it would be marked as sent in the live data, and the broker would never get it
+        raise NotAllowed("This is a preview, and previews never send email. Approve this in the live app.")
     with tx() as c:
         if not one("update submissions set status='waiting_broker', first_response_at=coalesce(first_response_at,now()) where id=%s and status='assistant' returning id", [s["id"]], c):
             raise NotAllowed("This submission has moved on since you opened it.")

@@ -1,4 +1,5 @@
 """The real inbox (Resend), uploads and samples. Everything arrives here first and is checked before it goes further."""
+import hashlib
 import json
 import os
 import pathlib
@@ -25,6 +26,10 @@ SYNC_SECONDS = 45  # leaves room in one request for the piece of work that follo
 
 class KeyRefused(RuntimeError):
     """No email can be read until this is fixed, so there is no point in trying the next one."""
+
+
+def is_preview() -> bool:
+    return os.environ.get("VERCEL_ENV") == "preview"
 
 
 def key() -> str | None:
@@ -161,19 +166,24 @@ def store(*, provider_id: str, source: str, from_addr: str, files: list[tuple[st
         return row["id"]
 
 
-REF = re.compile(r"\bTCF-\d{4,}\b", re.I)
+_REF = re.compile(r"(?<![A-Za-z0-9])TCF(?:[ \t\xa0]*(?:ref|no|number)\b)?[ \t\xa0\-\u2010-\u2015_#:./]{0,4}(\d{4,})(?!\d)", re.I)
+
+
+def refs_in(text: str) -> set[str]:
+    """References the way people type them: TCF-1014, TCF 1014, tcf1014, TCF #1014."""
+    return {f"TCF-{n}" for n in _REF.findall(text or "")}
 
 
 def named(mail: dict) -> list[dict]:
     """The submissions a message is about. A reference in the subject always counts, so one used by a stranger is noticed and held.
     In the message it counts only if the sender typed it, it is the only one, and the same broker wrote it: people mention other files too,
     and an old reference in the quoted text below a message says nothing about what is new."""
-    refs = {x.upper() for x in REF.findall(mail["subject"] or "")}
+    refs = refs_in(mail["subject"])
     if refs:
         return q("select * from submissions where ref = any(%s) order by id", [list(refs)])
     if mail["source"] == "upload":  # a colleague starting a new submission may mention another one in the note
         return []
-    refs = {x.upper() for x in REF.findall(replies.typed(mail))}
+    refs = refs_in(replies.typed(mail))
     found = q("select * from submissions where ref = any(%s)", [list(refs)]) if len(refs) == 1 else []
     return [s for s in found if phishing.same_sender(s["broker_email"], mail["from_addr"])]
 
@@ -190,7 +200,7 @@ def is_auto_reply(headers: dict, from_addr: str, subject: str, files: list) -> b
     It is only set aside: a person can still send it through the checks."""
     if BOUNCE.match(from_addr):  # a bounce brings our own message back as an attachment
         return True
-    if any(not (docs.sniff(b, n).startswith("image/") and len(b) <= 100_000) for n, b in files):  # small pictures are the logos of a signature
+    if any(not replies.small_picture(docs.sniff(b, n), b) for n, b in files):
         return False
     how = str(headers.get("auto-submitted", "")).lower()
     if how.startswith("auto-replied") or any(h in headers for h in ("x-autoreply", "x-autorespond")):
@@ -199,13 +209,17 @@ def is_auto_reply(headers: dict, from_addr: str, subject: str, files: list) -> b
     return how.startswith("auto-") and bool(re.match(r"\s*(automatic reply|auto(matic)?[- ]?(reply|response)|out of (the )?office)\b", subject, re.I))
 
 
+RECEIPTS_PER_HOUR = 10  # to one address. A mail system that answers every receipt must not keep the two of us going for ever
+
+
 def send_receipt(sid: int):
-    """Tell the broker their reference, once. Fixed words: nothing from the email, the file or an agent goes into it."""
-    s = must("select s.id, s.ref, s.broker_email, e.source, e.message_id from submissions s join emails e on e.id=s.email_id where s.id=%s", [sid])
-    if s["source"] == "upload" or MACHINE.match(s["broker_email"]):
+    """Tell the broker their reference, once. Fixed words: nothing from the email, the file or an agent goes into it.
+    Only for an email that brought something to read: a newsletter or a question is not told that we have received a submission."""
+    s = must("select ref, broker_email, email_id from submissions where id=%s", [sid])
+    m = load(s["email_id"])
+    if m["source"] == "upload" or MACHINE.match(s["broker_email"]) or not replies.brings_files(m):
         return
-    subject = f"[{s['ref']}] We have received your submission"
-    body = f"""Hello,
+    receipt = {"subject": f"[{s['ref']}] We have received your submission", "body": f"""Hello,
 
 We have received your submission. Your reference is {s['ref']}.
 
@@ -213,13 +227,23 @@ Please include {s['ref']} in any email about it, even if you start a new one, so
 
 This is an automatic message. It is not a quote or a decision.
 
-Submissions team, Tarnfield Commercial Insurance"""
-    receipt = {"subject": subject, "body": body, "sent": False, "note": "Being sent."}
-    if not one("update submissions set receipt=%s where id=%s and receipt is null returning id", [Jsonb(receipt), sid]):
-        return
-    receipt |= send(s["broker_email"], subject, body, s["message_id"], automatic=True)
-    q("update submissions set receipt=%s where id=%s", [Jsonb(receipt), sid])
-    audit("System", "Reference sent to the broker" if receipt["sent"] else "Reference receipt recorded, not emailed", submission=sid, detail={"to": s["broker_email"], "delivery": receipt["note"]})
+Submissions team, Tarnfield Commercial Insurance""", "sent": False, "note": "Being sent.", "retry": True, "tries": 1, "at": datetime.now(timezone.utc).isoformat()}
+    lately = must("select count(*) n from submissions where broker_email=%s and id<>%s and (receipt->>'sent')::boolean and (receipt->>'at')::timestamptz > now() - interval '1 hour'", [s["broker_email"], sid])["n"]
+    if lately >= RECEIPTS_PER_HOUR:
+        receipt |= {"retry": False, "note": f"Not sent: this address already got {lately} references in the last hour, which can mean that a mail system answers them by itself."}
+    if one("update submissions set receipt=%s where id=%s and receipt is null returning id", [Jsonb(receipt), sid]) and receipt["retry"]:
+        deliver_receipt(sid)
+
+
+def deliver_receipt(sid: int) -> dict:
+    """Send the saved receipt. The key keeps the email service from delivering it twice if an earlier try got through after all."""
+    s = must("select s.ref, s.broker_email, s.receipt, e.message_id from submissions s join emails e on e.id=s.email_id where s.id=%s", [sid])
+    r = s["receipt"]
+    result = send(s["broker_email"], r["subject"], r["body"], s["message_id"], automatic=True, once=True)
+    r |= {"retry": False} | result
+    q("update submissions set receipt=receipt || %s where id=%s", [Jsonb({k: r[k] for k in ("sent", "note", "retry")}), sid])
+    audit("System", "Reference sent to the broker" if r["sent"] else "Reference receipt recorded, not emailed", submission=sid, detail={"to": s["broker_email"], "delivery": r["note"]})
+    return r
 
 
 def load(email_id: int) -> dict:
@@ -244,12 +268,13 @@ def load_samples(keys: list[str], actor) -> int:
     return n
 
 
-def send(to: str, subject: str, body: str, reply_to_message: str = "", automatic=False) -> dict:
-    """Send a message to a broker. Reports plainly when nothing really left the building."""
+def send(to: str, subject: str, body: str, reply_to_message: str = "", automatic=False, once=False) -> dict:
+    """Send a message to a broker. Reports plainly when nothing really left the building. retry: it may work later.
+    once: the email service sends this same message only one time in 24 hours, however often it is asked."""
     if to.endswith(".example"):
         return {"sent": False, "note": "Recorded only. This is a sample broker with a made-up address."}
-    if os.environ.get("VERCEL_ENV") == "preview":  # a preview shares the live data, so it could write to real brokers
-        return {"sent": False, "note": "Recorded only. This was done in a preview, and previews never send email."}
+    if is_preview():  # a preview shares the live data, so it could write to real brokers
+        return {"sent": False, "retry": True, "note": "Not sent yet: previews never send email. The live app sends it."}
     if not key():
         return {"sent": False, "note": "Recorded only. No email service is connected."}
     msg: dict[str, Any] = {"from": os.environ.get("MAIL_FROM") or "Tarnfield Submissions <onboarding@resend.dev>", "to": [to], "subject": subject, "text": body}
@@ -260,13 +285,13 @@ def send(to: str, subject: str, body: str, reply_to_message: str = "", automatic
     if automatic:  # tells other mail systems not to answer it
         msg["headers"] = msg.get("headers", {}) | {"Auto-Submitted": "auto-replied"}
     try:
-        r = httpx.post(f"{API}/emails", headers={"Authorization": f"Bearer {key()}"}, json=msg, timeout=20)
+        r = httpx.post(f"{API}/emails", headers={"Authorization": f"Bearer {key()}"} | ({"Idempotency-Key": hashlib.sha256(json.dumps(msg, sort_keys=True).encode()).hexdigest()} if once else {}), json=msg, timeout=20)
     except httpx.HTTPError as e:
-        return {"sent": False, "note": f"Not sent: the email service did not answer ({type(e).__name__})."}
+        return {"sent": False, "retry": True, "note": f"Not sent: the email service did not answer ({type(e).__name__})."}
     if r.is_success:
         return {"sent": True, "id": r.json().get("id"), "note": f"Emailed to {to}."}
     try:
         why = r.json().get("message", "")
     except ValueError:
         why = ""
-    return {"sent": False, "note": f"Not sent. The email service said: {why or r.status_code}"}
+    return {"sent": False, "retry": r.status_code in (409, 429) or r.status_code >= 500, "note": f"Not sent. The email service said: {str(why or r.status_code).rstrip('. ')}."}

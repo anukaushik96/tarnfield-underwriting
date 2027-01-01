@@ -317,6 +317,7 @@ RECEIPT = "We have received your submission. Your reference is {ref}.\n\nPlease 
 @pytest.mark.parametrize("body,html", [
     ("Hello, a new client for you\n\n> From: Tarnfield\n> " + RECEIPT, ""),
     ("Hello, a new client for you\n\nOn Fri, Jan 1, 2027 at 9:00 AM Submissions <in@x.app> wrote:\n\nHello,\n\n" + RECEIPT, ""),
+    ("Hello, a new client for you\n\nOn Friday, January 1, 2027 at 09:00:00 AM EST, Tarnfield Commercial Insurance Submissions Team <submissions@inbound.tarnfield-commercial-insurance.app> wrote:\n\nOne question on {ref}: when was the roof replaced?", ""),
     ("Hello, a new client for you\n\nFrom: Submissions\nSent: Friday\nTo: Rae\nSubject: [{ref}] We have received your submission\n\n" + RECEIPT, ""),
     ("Hello, a new client for you\n\nBegin forwarded message:\n\nFrom: Submissions\nSubject: [{ref}] We have received your submission\n\n" + RECEIPT, ""),
     ("Hello, a new client for you\n\nHello,\n\n" + RECEIPT, ""),
@@ -402,3 +403,176 @@ def test_a_preview_never_sends_email(world, monkeypatch):
     monkeypatch.setenv("VERCEL_ENV", "preview")
     monkeypatch.setattr(inbox.httpx, "post", lambda *a, **kw: pytest.fail("an email was sent"))
     assert inbox.send("rae@harborpine.com", "Hello", "Text")["sent"] is False
+
+
+# --- 8. found in the second check ---------------------------------------------------------------------------------------
+
+def test_thanks_for_the_receipt_does_not_restart_the_agents(world, receipts):
+    a = opened()
+    text = must("select receipt from submissions")["receipt"]["body"]
+    head = f"From: Tarnfield Submissions <in@x.app>\nSent: Friday, January 1, 2027 9:00 AM\nTo: Rae Lind\nSubject: [{a['ref']}] We have received your submission\n\n"
+    runs, subject = agents_run(), f"RE: [{a['ref']}] We have received your submission"
+    mail("b", subject, f"Thanks!\n\nRae Lind\n\n{head}{text}")  # Outlook puts no marks in front of what it quotes
+    mail("c", subject, f"Thanks!\n\n{head}{text}".replace("so that it reaches the right file", "so that it reaches the\nright\nfile"))  # and may move the line breaks
+    mail("d", subject, "", html=f'<div>Thank you</div><div id="divRplyFwdMsg"><b>From:</b> Submissions<br><b>Sent:</b> Friday</div>' + "".join(f"<p>{x}</p>" for x in text.split("\n\n")))
+    run_all()
+    assert rounds() == [1] and agents_run() == runs
+    mail("e", subject, f"Thanks!\n\n{head}{text}\n\nThe roof was replaced in 2019")  # an answer below the quote is still read
+    run_all()
+    assert rounds() == [2]
+
+
+@pytest.mark.parametrize("typed", ["TCF-{}", "tcf-{}", "TCF {}", "TCF{}", "TCF #{}", "TCF–{}", "TCF - {}", "TCF-{}_loss_runs", "TCF ref {}", "TCF no. {}"])
+def test_a_reference_is_recognised_the_way_people_type_it(world, receipts, typed):
+    a = opened()
+    named = typed.format(a["ref"][4:])
+    mail("b", f"Loss runs {named}", files=[LOSS_RUNS])
+    mail("c", "One more", f"This is for {named}, thank you", [LOSS_RUNS])
+    run_all()
+    assert rounds() == [3] and len(receipts) == 1
+
+
+def test_other_numbers_are_not_references():
+    assert inbox.refs_in("XTCF-1001, TCF, TCF-12, policy 1001, TCF or 1001, tcf@x.com 1001") == set() and inbox.refs_in("TCF-1001 and tcf 1002") == {"TCF-1001", "TCF-1002"}
+
+
+def test_a_new_client_named_only_in_the_message_is_not_mixed_in(world, receipts):
+    a = opened()
+    first = mail("b", "Otherco property cover", f"New client for you, a sister company of {a['ref']}. Form to follow.", [LOSS_RUNS_2])
+    reply = mail("c", f"Re: [{a['ref']}] We have received your submission", "Here is another client.", [SCHEDULE_2])
+    run_all()
+    assert (verdict(first), verdict(reply), rounds()) == ("held", "held", [1]) and "looks like new business" in warning(reply)
+    mail("d", f"Re: [{a['ref']}] Your question", "Sales went up because they won a new client.")  # an answer about the insured's own clients
+    mail("e", "Corrected form", f"New submission form, replaces the one in {a['ref']}", [APPLICATION])  # the form says it is the same business
+    run_all()
+    assert rounds() == [3] and len(receipts) == 1
+
+
+def test_a_mail_system_that_answers_every_receipt_does_not_go_on_for_ever(world, receipts, monkeypatch):
+    answered = []
+    for bring in ([], [("image001.png", PICTURE)], [LOSS_RUNS]):  # a plain answer, one with a logo, and one that even attaches a file
+        receipts.clear()
+        mail(f"start{len(bring)}{len(answered)}", "Property cover", files=[APPLICATION], sender=f"intake{len(answered)}@gmail.com")
+        run_all()
+        for n in range(15):
+            if len(receipts) <= n:
+                break
+            mail(f"t{len(answered)}-{n}", f"Ticket #{n} opened", "We have received your message.", bring, sender=f"intake{len(answered)}@gmail.com")
+            run_all()
+        answered.append(len(receipts))
+    assert answered == [1, 1, inbox.RECEIPTS_PER_HOUR]
+    assert "mail system answers them" in must("select receipt from submissions order by id desc limit 1")["receipt"]["note"]
+
+
+def test_a_written_answer_can_be_added_from_a_held_email(world, receipts):
+    a, b = opened(), opened("b", [ANOTHER_BUSINESS])
+    e = mail("c", f"Answers for {a['ref']} and {b['ref']}", f"{a['ref']}: the roof was replaced in 2019.")
+    run_all()
+    maya = signed_in("Maya")
+    page = maya.get(f"/held/{e}").text
+    assert verdict(e) == "held" and "put the broker’s answer in the note" in page and "download the files below" not in page
+    with pytest.raises(NotAllowed, match="write the broker"):
+        actions.add_files(person("Maya"), a["ref"], [], " ")
+    assert maya.post(f"/s/{a['ref']}/files", data={"note": "The roof was replaced in 2019."}).status_code == 303
+    run_all()
+    assert rounds() == [2, 1] and "roof was replaced in 2019" in pipeline.case_email(a["id"])
+    q("update submissions set status='underwriter', owner_id=%s where id=%s", [person("Tom")["id"], a["id"]])
+    assert f"{a['ref']} is with Tom Reyes, who has to return it" in maya.get(f"/held/{e}").text
+
+
+@pytest.fixture
+def service(monkeypatch):
+    """The email service, which can be busy."""
+    state = {"status": 200, "sent": []}
+
+    def post(url, headers, json, timeout):
+        state["sent"].append((headers.get("Idempotency-Key"), json))
+        return httpx.Response(state["status"], json={"id": "1"} if state["status"] == 200 else {"message": "no"})
+    monkeypatch.setenv("RESEND_API_KEY", "test")
+    monkeypatch.setattr(inbox.httpx, "post", post)
+    monkeypatch.setattr(pipeline, "_sync_if_due", lambda: "")
+    return state
+
+
+def receipt():
+    return must("select receipt from submissions order by id desc limit 1")["receipt"]
+
+
+def minutes_pass():
+    q("update submissions set receipt=receipt || jsonb_build_object('at', now() - interval '30 minutes')")
+
+
+@pytest.mark.parametrize("busy", [429, 503])
+def test_a_receipt_is_tried_again_when_the_email_service_is_busy(world, service, busy):
+    service["status"] = busy
+    a = opened()
+    run_all()
+    assert len(service["sent"]) == 1 and not receipt()["sent"] and "tried again by itself" in signed_in("Maya").get(f"/s/{a['ref']}").text
+    minutes_pass()
+    service["status"] = 200
+    run_all()
+    run_all()
+    assert receipt()["sent"] and len(service["sent"]) == 2 and service["sent"][0] == service["sent"][1] and service["sent"][0][0]  # the same key, so it cannot arrive twice
+    minutes_pass()
+    run_all()
+    assert len(service["sent"]) == 2 and "Send again" not in signed_in("Maya").get(f"/s/{a['ref']}").text
+
+
+def test_a_receipt_that_keeps_failing_stops_and_a_person_can_send_it(world, service):
+    service["status"] = 503
+    a = opened()
+    for _ in range(9):
+        minutes_pass()
+        run_all()
+    assert len(service["sent"]) == 5
+    service["status"] = 403  # not a passing problem, so it is not tried again
+    actions.send_reference(person("Maya"), a["ref"])
+    minutes_pass()
+    run_all()
+    assert len(service["sent"]) == 6 and "Send again" in signed_in("Maya").get(f"/s/{a['ref']}").text and "Send again" not in signed_in("Tom").get(f"/s/{a['ref']}").text
+    with pytest.raises(NotAllowed):
+        actions.send_reference(person("Tom"), a["ref"])
+    service["status"] = 200
+    signed_in("Maya").post(f"/s/{a['ref']}/reference")
+    assert receipt()["sent"]
+    with pytest.raises(NotAllowed, match="no unsent"):
+        actions.send_reference(person("Maya"), a["ref"])
+
+
+def test_what_a_preview_opens_gets_its_receipt_from_the_live_app(world, service, monkeypatch):
+    monkeypatch.setenv("VERCEL_ENV", "preview")
+    a = opened()
+    minutes_pass()
+    run_all()
+    assert not service["sent"] and "live app sends it" in receipt()["note"]
+    with pytest.raises(NotAllowed, match="preview"):  # it would look sent in the live data
+        actions.ask_broker(person("Maya"), a["ref"], "One question", "Hello, when was the roof replaced?")
+    assert must("select status from submissions")["status"] == "assistant"
+    monkeypatch.setenv("VERCEL_ENV", "production")
+    run_all()
+    assert receipt()["sent"] and len(service["sent"]) == 1
+
+
+def test_only_an_email_that_brings_something_gets_a_receipt(world, receipts):
+    mail("a", "January market update", "Rates are up.", sender="news@insurancetoday.com")
+    mail("b", "Hello", "Do you write cover in Ohio?", [("image001.png", PICTURE)], sender="jo@gmail.com")
+    run_all()
+    assert not receipts and len(rounds()) == 2
+    mail("c", "Property cover", "The files are at https://www.dropbox.com/s/abc", sender="jo2@gmail.com")
+    run_all()
+    assert len(receipts) == 1
+
+
+@pytest.mark.parametrize("a,b,same", [("jo@aol.com", "al@aol.com", False), ("jo@comcast.net", "al@comcast.net", False), ("jo@me.com", "al@me.com", False), ("jo@aol.com", "Jo@AOL.com", True),
+                                      ("jo@one.co.uk", "al@two.co.uk", False), ("jo@one.co.uk", "al@mail.one.co.uk", True), ("jo@broker.com", "al@mail.broker.com", True)])
+def test_two_people_on_a_shared_mail_service_are_two_brokers(a, b, same):
+    from app.phishing import same_sender
+    assert same_sender(a, b) is same
+
+
+def test_a_stranger_on_the_same_mail_service_cannot_join_a_file(world, receipts):
+    mail("a", "Property cover", files=[APPLICATION], sender="jo@aol.com")
+    run_all()
+    e = mail("b", f"Re: [{must('select ref from submissions')['ref']}] files", files=[LOSS_RUNS], sender="stranger@aol.com")
+    run_all()
+    assert verdict(e) == "held" and rounds() == [1]

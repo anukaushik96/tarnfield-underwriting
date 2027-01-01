@@ -584,7 +584,7 @@ def test_the_broker_gets_the_reference_once_and_can_use_it_in_a_new_email(world,
     run_all()
     s = must("select * from submissions")
     (to, subject, body, answers), kw = sent[0]
-    assert (to, answers, kw) == ("rae@gmail.com", "<a@g>", {"automatic": True}) and s["ref"] in subject and s["ref"] in body and "won" not in subject + body and "Rae" not in body
+    assert (to, answers, kw) == ("rae@gmail.com", "<a@g>", {"automatic": True, "once": True}) and s["ref"] in subject and s["ref"] in body and "won" not in subject + body and "Rae" not in body
     assert "automatic" in signed_in("Maya").get(f"/s/{s['ref']}").text
     for n, (subject, body) in enumerate((("One more file", f"This is about {s['ref'].lower()}."), (f"re {s['ref']} loss runs", "Attached"))):
         mail_in(f"b{n}", subject, body)

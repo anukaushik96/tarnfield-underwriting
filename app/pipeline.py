@@ -28,6 +28,7 @@ def tick() -> dict:
     """Do at most one piece of work. Every open page calls this, and so does the inbox webhook."""
     note = _sync_if_due()
     _put_back_stranded()
+    _retry_receipt()
     _apply_new_checks()
     if not agents.ready():
         return {"did": None, "note": "The agents are waiting for a Gemini key. New mail stays unread until it is added."}
@@ -56,6 +57,17 @@ def _put_back_stranded():
     for m in q("""update emails set verdict=case verdict when 'clear' then 'pending' else 'held' end, attempts=0, lease_until=null
             where verdict in ('clear','released') and submission_id is null and (lease_until is null or lease_until < now()) returning id"""):
         audit("System", "Email put back in line", email=m["id"], detail={"why": "It was approved, but no submission had been saved for it."})
+
+
+def _retry_receipt():
+    """A receipt that could not be sent, because the email service was busy or a preview opened the submission, goes out later. One at a time."""
+    if inbox.is_preview() or not inbox.key():
+        return
+    late = one("""update submissions set receipt = receipt || jsonb_build_object('at', now(), 'tries', (receipt->>'tries')::int + 1) where id=(
+        select id from submissions where receipt->>'retry'='true' and (receipt->>'tries')::int < 5 and (receipt->>'at')::timestamptz < now() - interval '2 minutes' * (receipt->>'tries')::int
+        order by id limit 1 for update skip locked) returning id""")
+    if late:
+        inbox.deliver_receipt(late["id"])
 
 
 CHECKS = "2027-01-01 each problem once"  # change this when the coded rules change, so that open submissions are checked again
@@ -208,7 +220,8 @@ def _other_business(thread: dict, parsed: list) -> str:
 def _only_thanks(m: dict, thread: dict) -> bool:
     sent = q("select coalesce(final_subject,'') || E'\n' || coalesce(final_body,'') t from broker_requests where submission_id=%s and status<>'draft'", [thread["id"]])
     mails = q("select body, html from emails where submission_id=%s", [thread["id"]])
-    earlier = "\n".join([x["t"] for x in sent] + [x["body"].strip() or phishing.html_to_text(x["html"]) for x in mails])
+    receipt = thread["receipt"] or {}
+    earlier = "\n".join([x["t"] for x in sent] + [receipt.get("subject", ""), receipt.get("body", "")] + [x["body"].strip() or phishing.html_to_text(x["html"]) for x in mails])
     return replies.only_thanks(m, thread["status"] == "waiting_broker", earlier, thread["broker_name"])
 
 
@@ -216,6 +229,7 @@ TAX_ID = re.compile(r"\b\d{2}-\d{7}\b")
 
 
 FINISHED = ("quoted", "declined", "closed")
+NEW_IN_TEXT = re.compile(r"\b(?:new|another|different|separate|additional) (?:client|insured|submission|account)\b|\bnew business (?:for you|submission|attached)\b|\bsister (?:company|business|firm)\b", re.I)
 NEW = re.compile(r"\bnew (?:submission|client|business|account|insured|risk|application)\b|\b(?:another|different|other) (?:client|business|insured)\b|\bsister\b|\bsimilar to\b", re.I)
 
 
@@ -223,11 +237,14 @@ def _unclear(m: dict, about: list[dict], parsed: list) -> dict | None:
     """Why a person has to say where this email belongs, if the reference in it does not settle that. Otherwise nothing.
     about: the submissions it names."""
     refs = [s["ref"] for s in about]
+    answer = re.match(r"\s*(re|aw|sv|fwd?)\s*:", m["subject"], re.I)
+    # In an answer these words can be about the insured's own clients, so there they count only if files came along.
+    new = not answer and NEW.search(m["subject"]) or NEW_IN_TEXT.search(replies.typed(m)) and (not answer or replies.brings_files(m))
     if len(refs) > 1:
         title, detail = f"Names {' and '.join(refs)}", "Code cannot tell which one it belongs to."
     elif about[0]["status"] in FINISHED:
         title, detail = f"Answers {refs[0]}, which is finished", "Nothing can be added to a finished submission."
-    elif NEW.search(m["subject"]) and not re.match(r"\s*(re|aw|sv|fwd?)\s*:", m["subject"], re.I) and not any(docs.applicant(p, f["filename"]) for f, p in parsed):
+    elif new and not any(docs.applicant(p, f["filename"]) for f, p in parsed):
         title, detail = f"Mentions {refs[0]}, but looks like new business", "No application form that code can read says which business it is."
     else:
         return None
@@ -290,7 +307,7 @@ def accept(email_id: int, actor: Any = "System", approve: Callable | None = None
         try:
             inbox.send_receipt(sid)
         except Exception as e:  # a receipt must never stop a submission
-            q("update submissions set receipt=receipt || %s where id=%s", [Jsonb({"note": "Not sent: something went wrong while sending it."}), sid])
+            q("update submissions set receipt=receipt || %s where id=%s", [Jsonb({"note": "Not sent: something went wrong while sending it.", "retry": False}), sid])
             audit("System", "Reference could not be sent", submission=sid, detail={"why": type(e).__name__})
     return sid
 
