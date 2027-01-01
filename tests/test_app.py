@@ -172,6 +172,33 @@ def test_reviewer_challenge_makes_the_analyst_revise(world):
     assert one("select 1 from findings where submission_id=%s and source='reviewer'", [sid])
 
 
+def test_reviewer_sees_what_our_own_systems_returned(world):
+    load("06-class-code-conflict", "01-clean-manufacturer")
+    def prompt(key):
+        return must("select prompt from agent_runs where submission_id=%s and agent='Reviewer' and status='ok' order by id desc", [sub(key)["id"]])["prompt"]
+    assert "TCG-198220" in prompt("06-class-code-conflict") and "unreported subcontracted roofing work" in prompt("06-class-code-conflict")
+    assert "TCG-198220" not in prompt("01-clean-manufacturer")
+
+
+def test_reviewer_cannot_call_a_policy_on_record_invented(world, monkeypatch):
+    from pydantic_ai.messages import ModelResponse, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+    import scripted
+    notes = ["The file contains hallucinated history (policy TCG-198220).", "Declining is right: the broker describes roofing."]
+    usual, tries = scripted.models(), []
+
+    def reviewer(messages, info):
+        tries.append(messages)
+        return ModelResponse(parts=[ToolCallPart("submit_review", {"verdict": "agree", "note": notes[min(len(tries), 2) - 1], "challenges": []})])
+    monkeypatch.setattr(agents, "test_models", lambda name: FunctionModel(reviewer) if name == "Reviewer" else usual(name))
+    load("06-class-code-conflict")
+    assert len(tries) == 2
+    assert must("select review_note from recommendations where submission_id=%s order by id desc", [sub("06-class-code-conflict")["id"]])["review_note"] == notes[1]
+    # A policy number that no system returned may still be challenged.
+    assert not agents.doubts_a_record("Policy TCG-999999 is invented.", [{"tool": "look_up_policies", "result": {"policies": [{"policy_no": "TCG-198220"}]}}])
+    assert not agents.doubts_a_record("Policy TCG-198220 is invented.", [{"tool": "look_up_policies", "result": {"error": "No answer"}}])
+
+
 def test_nothing_gets_through_when_an_agent_fails(world):
     import scripted
     agents.test_models = scripted.models(fail="Security")

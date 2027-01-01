@@ -639,13 +639,20 @@ def analyse(sid: int):
         raise Overtaken
 
 
+def _looked_up(sid: int, round: int) -> list[dict]:
+    """Exactly what our own systems told the Analyst, so that the Reviewer tests the analysis against the same facts."""
+    run = one("select steps from agent_runs where submission_id=%s and round=%s and agent='Analyst' and status='ok' order by id desc limit 1", [sid, round])
+    steps: list[dict] = (run["steps"] if run else None) or []
+    return [{"tool": x["tool"], "result": x["output"]} for x in steps if x["type"] == "result" and x["tool"] in ("look_up_policies", "find_similar_submissions")]
+
+
 def review(sid: int):
     s = must("select * from submissions where id=%s", [sid])
     files, email = case_files(sid, content=True), case_email(sid)
     rec = must("select * from recommendations where submission_id=%s order by id desc limit 1", [sid])
     clauses = clauses_of(s)
     found, _, _ = rules_for(sid)
-    r = agents.reviewer_agent(files, email, record_for(sid, s["round"]), rec["analysis"], [{k: f[k] for k in ("title", "detail", "clause")} for f in found], clauses, sid, s["round"])
+    r = agents.reviewer_agent(files, email, record_for(sid, s["round"]), rec["analysis"], [{k: f[k] for k in ("title", "detail", "clause")} for f in found], clauses, sid, s["round"], _looked_up(sid, s["round"]))
     ids = {f["n"]: f["id"] for f in files}
     with tx() as c:
         _hold_still(c, sid, s["round"], "review")
