@@ -187,14 +187,15 @@ Please challenge these. They are the decisions I would confirm with the client f
 29. Pictures inside a Word file are counted but not read. If a Word file is only a scan, the app asks for the original.
 30. Requests for cover starting within 90 days of each other count as the same request. Files whose cover starts within 14 days are marked in the work list. Both numbers are mine.
 31. The work list is ordered by the date the broker needs an answer, or by the cover start if they gave no date. Long lists show 25 rows at a time, or fewer for finished work, with the full count on top.
+32. The demo assumes one assistant works on the list at a time. Tarnfield has nine, and they would share this list. Nothing shows that a colleague already has a file open, so two people could do the same work. If one of them has already moved the file on, the app tells the other. The agents never take the same step twice, because the database locks a file while a step runs. A "claim this file" button is what I would add next.
 
 **About business history and types of business**
 
-32. A federal tax ID identifies one business. A group with several companies has several, and the app does not know they belong together.
-33. If the file gives no tax ID, histories are never merged on the name alone. A person can link them.
-34. What Tarnfield knew before this app (two businesses, with past policies, a decline and past claims) is sample data. Real use would import it from the policy and claims systems.
-35. Two reports of a claim within seven days of each other are the same claim.
-36. A type of business is recognised from words in the class code and the description. If nothing matches, an underwriter has to judge it.
+33. A federal tax ID identifies one business. A group with several companies has several, and the app does not know they belong together.
+34. If the file gives no tax ID, histories are never merged on the name alone. A person can link them.
+35. What Tarnfield knew before this app (two businesses, with past policies, a decline and past claims) is sample data. Real use would import it from the policy and claims systems.
+36. Two reports of a claim within seven days of each other are the same claim.
+37. A type of business is recognised from words in the class code and the description. If nothing matches, an underwriter has to judge it.
 
 ## What I would do next
 
