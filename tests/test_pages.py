@@ -107,10 +107,30 @@ def test_mail_that_arrives_while_the_list_is_read(service):
     assert inbox.sync() == 150 and inbox.sync() == 1 and stored() == names(151)
 
 
+def test_mail_listed_a_moment_late_is_still_found(service):
+    service.ids = names(130)
+    inbox.sync()
+    service.ids.insert(128, "late")  # it came in before the newest two, but the list shows it only now
+    assert inbox.sync() == 1 and inbox.sync() == 0
+    assert setting("inbox_upto") == "m0130"
+
+
+def test_nobody_gives_up_on_an_email_while_the_list_is_cut_short(service):
+    service.ids, service.bad = names(3), {"m0001"}
+    inbox.sync()
+    set_setting("inbox_failing", {"m0001": (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()})
+    service.ids, service.break_page = names(150), True
+    inbox.sync()
+    assert "m0001" not in stored()  # its sender and subject are on a page that could not be read
+    service.break_page = None
+    inbox.sync()
+    assert must("select from_addr from emails where provider_id='resend:m0001'")["from_addr"] == "rae@harborpine.com"
+
+
 def test_a_page_that_cannot_be_read_leaves_nothing_behind(service):
     service.ids, service.break_page = names(150), True
     assert inbox.sync() == 100 and setting("inbox_upto") is None
-    assert setting("inbox_checked")["why"] == "Collecting mail. 0 or more still to come."
+    assert setting("inbox_checked")["why"] == "Collecting mail. There is more to come."
     service.break_page = None
     assert inbox.sync() == 50 and sorted(stored()) == names(150) and setting("inbox_upto") == "m0150"
 

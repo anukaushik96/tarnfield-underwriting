@@ -68,7 +68,8 @@ def _get(c: httpx.Client, path: str, **kw) -> Any:
 
 def _waiting(c: httpx.Client, stop: float) -> tuple[dict[str, dict], bool]:
     """What the email service has for us, oldest first, back to the last email that needs nothing more ("inbox_upto").
-    It lists the newest first, a page at a time. -> (emails by id, whether we got all the way back)"""
+    It lists the newest first, a page at a time. The page with that last email is looked at to its end: one that came in at almost
+    the same moment can show up below it a little later. -> (emails by id, whether we got all the way back)"""
     upto, found, after, whole = setting("inbox_upto"), {}, None, False
     while not whole:
         try:
@@ -80,12 +81,8 @@ def _waiting(c: httpx.Client, stop: float) -> tuple[dict[str, dict], bool]:
                 raise
             break  # start with the ones we know of
         page = [m for m in got.get("data") or [] if m["id"] not in found]
-        for m in page:
-            if m["id"] == upto:
-                whole = True
-                break
-            found[m["id"]] = m
-        whole = whole or not got.get("has_more")
+        found |= {m["id"]: m for m in page}
+        whole = upto in found or not got.get("has_more")
         if not page or time.monotonic() > stop:
             break
         after = page[-1]["id"]
@@ -112,7 +109,7 @@ def sync() -> int:
                 continue
             if time.monotonic() > stop:
                 break
-            give_up = i in failing and now - datetime.fromisoformat(failing[i]) > GIVE_UP
+            give_up = (i in found or whole) and i in failing and now - datetime.fromisoformat(failing[i]) > GIVE_UP
             try:
                 new += fetch(i, c, found.get(i, {}) if give_up else None)
                 failing.pop(i, None)
@@ -134,7 +131,7 @@ def sync() -> int:
             set_setting("inbox_upto", list(found)[done - 1])
     left = sum(f"resend:{i}" not in have and i not in failing for i in found)
     why = f"{len(failing)} email{' ' if len(failing) == 1 else 's '}could not be read yet. Trying again. Other mail is not affected." if failing else busy
-    more = f"Collecting mail. {left}{'' if whole else ' or more'} still to come." if left or not whole else ""
+    more = f"Collecting mail. {left} still to come." if left and whole else "Collecting mail. There is more to come." if not whole else ""
     set_setting("inbox_checked", {"ok": not why, "new": new} | ({"why": " ".join(x for x in (why, more) if x)} if why or more else {}))
     return new
 
