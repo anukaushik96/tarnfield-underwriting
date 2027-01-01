@@ -44,10 +44,18 @@ def release(user: dict, email_id: int, reason: str):
     if m["critical"] and user["role"] != "super":
         raise NotAllowed("This email has a critical warning. Only the platform administrator can release it.")
     reason = _reason(reason)
-    if not one("update emails set verdict='released', reviewed_by=%s, reviewed_reason=%s, reviewed_at=now() where id=%s and verdict='held' returning id", [user["id"], reason, email_id]):
-        raise NotAllowed("Someone already dealt with this email.")
-    audit(user, "Email released", email=email_id, detail={"reason": reason, "warnings": [s["title"] for s in m["signals"] if s["level"] in ("critical", "high")]})
-    pipeline.accept(email_id, user)
+
+    def approve(c):
+        if not one("update emails set verdict='released', reviewed_by=%s, reviewed_reason=%s, reviewed_at=now() where id=%s and verdict='held' returning id", [user["id"], reason, email_id], c):
+            raise NotAllowed("Someone already dealt with this email.")
+        audit(user, "Email released", email=email_id, detail={"reason": reason, "warnings": [s["title"] for s in m["signals"] if s["level"] in ("critical", "high")]}, c=c)
+    try:
+        pipeline.accept(email_id, user, approve)
+    except NotAllowed:
+        raise
+    except Exception as e:  # nothing was saved, so it is still held
+        audit("System", "Step failed", email=email_id, detail={"why": f"{type(e).__name__}: {e}"[:400]})
+        raise NotAllowed("This email could not be opened as a submission, so it is still held. Try again, or ask the sender to send the files in another format.")
 
 
 def reject(user: dict, email_id: int, reason: str):
@@ -122,18 +130,33 @@ def choose_broker(user: dict, ref: str, other_ref: str, keep: str, note: str) ->
     if user["role"] == "assistant" and other["status"] in ("underwriter", "referred"):
         raise NotAllowed(f"{other_ref} is already with {'an underwriter' if other['status'] == 'underwriter' else 'higher authority'}, so they choose. Pass this one on, or ask them.")
     keeps, closes = (s, other) if keep == ref else (other, s)
+    closes["other"] = other["other_broker"]
     with tx() as c:
         if not one("update submissions set status='closed', closed_reason=%s where id=%s and status = any(%s) returning id", [note, closes["id"], list(pipeline.OPEN)], c):
             raise NotAllowed("That submission has moved on since you opened this page.")
         q("""update findings set resolved_by=%s, resolution=%s, resolved_at=now() where submission_id=%s and kind='duplicate' and source='rule' and resolved_at is null and title like %s""",
           [user["id"], note, keeps["id"], f"% {closes['ref']}"], c)
-        audit(user, "Kept over another submission", submission=keeps["id"], detail={"closed": closes["ref"], "reason": note}, c=c)
+        brought = [] if closes["other"] else _bring_files(c, keeps["id"], closes["id"])
+        audit(user, "Kept over another submission", submission=keeps["id"], detail={"closed": closes["ref"], "reason": note} | ({"files_copied": brought} if brought else {}), c=c)
         audit(user, "Closed: another submission was kept", submission=closes["id"], detail={"kept": keeps["ref"], "reason": note}, c=c)
     pipeline.recheck(keeps["id"])
     pipeline.recheck_linked(closes["id"])
     if closes.get("policy_sync") or must("select policy_sync from submissions where id=%s", [closes["id"]])["policy_sync"]:
         sync_policy(closes["id"], "Closed", user["name"], note)
     return keeps["ref"]
+
+
+def _bring_files(c, keep: int, close: int) -> list[str]:
+    """One broker sent the same business twice, often to add what was missing. Files that only the closed submission has are copied
+    to the one that goes on, and the agents read them. The closed one keeps its own, so it can be opened again."""
+    new = q("select * from documents d where submission_id=%s and not exists (select 1 from documents k where k.submission_id=%s and k.sha256=d.sha256) order by id", [close, keep], c)
+    for d in new:
+        to = must("""insert into documents(email_id,submission_id,filename,mime,size,sha256,content,kind,readable,flags)
+            select email_id,%s,filename,mime,size,sha256,content,kind,readable,flags from documents where id=%s returning id""", [keep, d["id"]], c)["id"]
+        q("insert into document_pages(document_id,page,label,text,cells) select %s,page,label,text,cells from document_pages where document_id=%s", [to, d["id"]], c)
+    if new:
+        q("update submissions set round=round+1, stage='read', status='preparing', attempts=0, lease_until=null where id=%s", [keep], c)
+    return [d["filename"] for d in new]
 
 
 def reopen(user: dict, ref: str, note: str):

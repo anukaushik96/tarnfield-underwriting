@@ -1,6 +1,7 @@
 """Checks that must never depend on a model. Pure functions, covered by tests/test_rules.py."""
 import re
 from datetime import date, datetime
+from difflib import SequenceMatcher
 
 from .guide import STANCE, classify, money, stance
 from .phishing import same_sender
@@ -130,7 +131,9 @@ def check_rules(values: dict, locations: list[dict], claims: list[dict], kinds: 
 
     for d in related or []:
         who, relation, start = d["broker_name"] or d["broker_email"], d.get("relation", "duplicate"), f" for cover from {d['effective']}" if d.get("effective") else ""
-        if relation == "duplicate" and d.get("sure", True):
+        if relation == "duplicate" and d.get("sure", True) and not d.get("other_broker", True):
+            add("stop", "duplicate", f"Same business as {d['ref']}", f"The same broker sent {d['insured']} twice{start} ({d.get('why', 'same name')}). Nobody can approve a quote on either until a person chooses which file to go on with.")
+        elif relation == "duplicate" and d.get("sure", True):
             add("stop", "duplicate", f"Same business as {d['ref']}", f"{d['insured']} also came in from {who}{start} ({d.get('why', 'same name')}). Both are paused: nobody can approve a quote on either until a person chooses which one to work with.")
         elif relation == "duplicate":
             add("check", "duplicate", f"Possibly the same business as {d['ref']}", f"{d['insured']}, from {who}{start} ({d['why']}). Check whether they are the same.")
@@ -180,6 +183,12 @@ def allowed_outcomes(findings: list[dict]) -> list[str]:
 def name_key(s: str) -> str:
     s = re.sub(r"\b(inc|llc|lp|llp|ltd|co|corp|company|corporation|incorporated)\b\.?", "", (s or "").lower().replace("&", "and"))
     return re.sub(r"[^a-z0-9]", "", s)
+
+
+def same_name(a: str, b: str) -> bool:
+    """One business, allowing for a short form or a typing mistake in its name."""
+    a, b = name_key(a), name_key(b)
+    return bool(a and b) and (a in b or b in a or SequenceMatcher(None, a, b).ratio() >= 0.85)
 
 
 def address_key(s: str) -> str:

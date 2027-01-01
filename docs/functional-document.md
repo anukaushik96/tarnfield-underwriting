@@ -31,6 +31,9 @@ Brokers email insurance submissions for US commercial property and liability. Th
 - A quote cannot be approved while a serious point is open.
 - The person who refers a file cannot also decide it.
 - If two brokers send the same business, both files are paused until a person chooses. A file that has not been analysed yet waits for that choice first.
+- If one broker sends the same business twice, both are analysed. Files that only the closed one has are copied to the one that is kept.
+- A plain thank-you is kept with the file and changes nothing. Any other reply makes the agents read the file again.
+- If a broker uses an old reference to send an application for another business, it gets its own file.
 - Brokers are never told about each other.
 - Links to shared drives are never opened by an agent.
 - The audit trail, decisions and guide versions cannot be edited. The one exception is the super user's "Clear the demo" button.
