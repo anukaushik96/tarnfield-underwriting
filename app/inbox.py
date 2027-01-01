@@ -3,6 +3,8 @@ import json
 import os
 import pathlib
 import re
+import time
+from datetime import datetime, timedelta, timezone
 from email.utils import parseaddr
 from typing import Any
 
@@ -17,6 +19,14 @@ API = "https://api.resend.com"
 SAMPLES = pathlib.Path(__file__).resolve().parent.parent / "samples"
 
 
+GIVE_UP = timedelta(minutes=30)  # how long one email may fail before a person gets what there is of it
+SYNC_SECONDS = 45  # leaves room in one request for the piece of work that follows
+
+
+class KeyRefused(RuntimeError):
+    """No email can be read until this is fixed, so there is no point in trying the next one."""
+
+
 def key() -> str | None:
     return os.environ.get("RESEND_API_KEY")
 
@@ -28,7 +38,7 @@ def address() -> str:
 def _get(c: httpx.Client, path: str, **kw) -> Any:
     r = c.get(API + path, headers={"Authorization": f"Bearer {key()}"}, **kw)
     if r.status_code in (401, 403):
-        raise RuntimeError("Resend refused the key. Reading mail needs a key with Full access, not Sending access.")
+        raise KeyRefused("Resend refused the key. Reading mail needs a key with Full access, not Sending access.")
     if r.is_error:
         try:
             why = str(r.json().get("message", ""))
@@ -39,35 +49,71 @@ def _get(c: httpx.Client, path: str, **kw) -> Any:
 
 
 def sync() -> int:
-    """Fetch new mail. Safe to call at any time: each message is stored once."""
+    """Fetch new mail. Safe to call at any time: each message is stored once.
+    An email that cannot be read never holds up the others. It is tried again, and after a while a person gets what there is."""
     if not key():
         return 0
-    new = 0
+    new, now, stop = 0, datetime.now(timezone.utc), time.monotonic() + SYNC_SECONDS
+    failing: dict[str, str] = setting("inbox_failing") or {}  # email id -> when it first failed
+    before = dict(failing)
     with httpx.Client(timeout=25) as c:
         listed = _get(c, "/emails/receiving", params={"limit": 25}).get("data") or []
-        have = {r["provider_id"] for r in q("select provider_id from emails where provider_id = any(%s)", [[f"resend:{m['id']}" for m in listed]])}
-        for m in reversed(listed):
-            if f"resend:{m['id']}" not in have and fetch(m["id"], c):
-                new += 1
-    set_setting("inbox_checked", {"ok": True, "new": new})
+        found = {m["id"]: m for m in reversed(listed)}
+        ids = [i for i in found if i not in failing] + list(failing)  # the ones that failed go last, also when they are no longer among the newest
+        have = {r["provider_id"] for r in q("select provider_id from emails where provider_id = any(%s)", [[f"resend:{i}" for i in ids]])}
+        for i in ids:
+            if f"resend:{i}" in have:
+                failing.pop(i, None)
+                continue
+            if time.monotonic() > stop:
+                break
+            give_up = i in failing and now - datetime.fromisoformat(failing[i]) > GIVE_UP
+            try:
+                new += fetch(i, c, found.get(i, {}) if give_up else None)
+                failing.pop(i, None)
+            except KeyRefused:
+                raise
+            except Exception as e:
+                if i not in failing:
+                    audit("System", "Email could not be read yet", detail={"why": f"{type(e).__name__}: {e}"[:200], "email": i})
+                failing.setdefault(i, now.isoformat())
+    if failing != before:
+        set_setting("inbox_failing", failing)
+    set_setting("inbox_checked", {"ok": False, "new": new, "why": f"{len(failing)} email{' ' if len(failing) == 1 else 's '}could not be read yet. Trying again. Other mail is not affected."} if failing else {"ok": True, "new": new})
     return new
 
 
-def fetch(email_id: str, c: httpx.Client | None = None) -> bool:
+def fetch(email_id: str, c: httpx.Client | None = None, last_try: dict | None = None) -> bool:
+    """last_try: what the list says about an email that kept failing. It is then stored without the parts that cannot be read, and held."""
     if c is None:
         with httpx.Client(timeout=25) as c2:
             return fetch(email_id, c2)
-    m = _get(c, f"/emails/receiving/{email_id}")
+    unread = False
+    try:
+        m = _get(c, f"/emails/receiving/{email_id}")
+    except KeyRefused:
+        raise
+    except Exception:
+        if last_try is None:
+            raise
+        m, unread = last_try, True
     files = []
     for a in m.get("attachments") or []:
         name = a.get("filename") or "attachment"
         if (a.get("size") or 0) > docs.MAX_FILE_BYTES or len(files) >= 12:
             files.append((name, b""))
             continue
-        link = _get(c, f"/emails/receiving/{email_id}/attachments/{a['id']}")
-        r = c.get(link["download_url"])  # a signed link: our key is not sent with it
-        r.raise_for_status()
-        files.append((name, r.content))
+        try:
+            link = _get(c, f"/emails/receiving/{email_id}/attachments/{a['id']}")
+            r = c.get(link["download_url"])  # a signed link: our key is not sent with it
+            r.raise_for_status()
+            files.append((name, r.content))
+        except KeyRefused:
+            raise
+        except Exception:
+            if last_try is None:
+                raise
+            files.append((name, b""))
     name, addr = parseaddr(m.get("from") or "")
     headers = m.get("headers") or {}
     if isinstance(headers, list):
@@ -80,14 +126,14 @@ def fetch(email_id: str, c: httpx.Client | None = None) -> bool:
     to = m.get("to") or ""
     return store(provider_id=f"resend:{email_id}", source="email", from_name=name or parseaddr(str(headers.get("from", "")))[0], from_addr=addr,
                  to_addr=", ".join(to) if isinstance(to, list) else to, reply_to=parseaddr(reply or "")[1], subject=m.get("subject") or "",
-                 body=m.get("text") or "", html=m.get("html") or "", message_id=m.get("message_id") or "", auth=auth, files=files, received_at=m.get("created_at")) is not None
+                 body=m.get("text") or "", html=m.get("html") or "", message_id=m.get("message_id") or "", auth=auth, files=files, received_at=m.get("created_at"), unread=unread) is not None
 
 
 def _auth_from_header(h: str) -> dict:
     return {k: v[1].lower() for k in ("spf", "dkim", "dmarc") if (v := re.search(rf"\b{k}=(\w+)", h, re.I))}
 
 
-def store(*, provider_id: str, source: str, from_addr: str, files: list[tuple[str, bytes]], from_name="", to_addr="", reply_to="", subject="", body="", html="", message_id="", auth: dict | None = None, received_at=None, sample_key=None, actor: Any = "System") -> int | None:
+def store(*, provider_id: str, source: str, from_addr: str, files: list[tuple[str, bytes]], from_name="", to_addr="", reply_to="", subject="", body="", html="", message_id="", auth: dict | None = None, received_at=None, sample_key=None, actor: Any = "System", unread=False) -> int | None:
     """Save the message and run the coded checks. Returns nothing if it was already stored."""
     def clean(s):
         return (s or "").replace("\x00", "")
@@ -97,7 +143,9 @@ def store(*, provider_id: str, source: str, from_addr: str, files: list[tuple[st
     signals = phishing.check_email(mail, q("select name,domain from brokers"), thread["broker_email"] if thread else None)
     for f in mail["files"]:
         if not f["content"]:
-            signals.append({"level": "high", "id": "file-size", "title": "Attachment too large to check", "detail": f"{f['filename']} is over {docs.MAX_FILE_BYTES // 1024 // 1024} MB or beyond the first 12 files."})
+            signals.append({"level": "high", "id": "file-size", "title": "Attachment could not be checked", "detail": f"{f['filename']} could not be downloaded, is over {docs.MAX_FILE_BYTES // 1024 // 1024} MB, or is beyond the first 12 files. Ask the sender to send it again."})
+    if unread:
+        signals.append({"level": "high", "id": "unread", "title": "The email could not be read", "detail": "The email service listed it but never handed it over. Only the sender and subject are known. Ask the sender to send it again."})
     with tx() as c:
         row = one("""insert into emails(provider_id,source,sample_key,from_name,from_addr,to_addr,reply_to,subject,body,html,message_id,auth,received_at,score,critical,signals)
             values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,coalesce(%s::timestamptz,now()),%s,%s,%s) on conflict (provider_id) do nothing returning id""",

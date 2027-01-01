@@ -222,6 +222,7 @@ QUEUE = """select s.*, s.effective - current_date starts_in, u.name owner, r.out
     (select count(*) from findings f where f.submission_id=s.id and f.round=s.round and f.severity='stop' and f.resolved_at is null) stops,
     (select count(*) from findings f where f.submission_id=s.id and f.round=s.round and f.severity='check' and f.resolved_at is null) checks,
     exists (select 1 from findings f where f.submission_id=s.id and f.round=s.round and f.source='rule' and f.kind='duplicate' and starts_with(f.title, 'Same business as') and f.resolved_at is null) must_choose,
+    exists (select 1 from findings f where f.submission_id=s.id and f.round=s.round and f.source='rule' and f.kind='duplicate' and starts_with(f.title, 'Same business as') and not starts_with(f.detail, 'The same broker') and f.resolved_at is null) two_brokers,
     (select d.outcome from decisions d where d.submission_id=s.id order by d.id desc limit 1) decided,
     (select d.created_at from decisions d where d.submission_id=s.id order by d.id desc limit 1) decided_at
   from submissions s left join users u on u.id=s.owner_id
@@ -317,17 +318,21 @@ def next_step(user: dict, c: dict, can: dict, over: bool, same: list, links: lis
     suggest = MEANS[rec["outcome"]] if rec and s["stage"] != "failed" else ""
     red = "the red point" if len(stops) == 1 else f"the {len(stops)} red points"
     pair = [r for r in same if r["relation"] == "duplicate" and r["sure"] and r["status"] != "preparing"]
+    two = any(r["other_broker"] for r in pair)  # otherwise one broker sent the same business twice
     theirs = next((r for r in pair if r["status"] in ("underwriter", "referred")), None) if user["role"] == "assistant" else None  # then it is not the assistant's choice
     if can["choose"]:
         actions_ = [("decide", "Decide")] if can["decide"] else [("ask", "Ask the broker"), ("pass", "Pass to an underwriter"), ("files", "Add files")]
         if s["status"] == "waiting_broker":
             actions_ = actions_[1:]
         if theirs:
-            text, why, main = "Next: pass it to the underwriter", f"Another broker sent this business too, and {theirs['ref']} is already with {'an underwriter' if theirs['status'] == 'underwriter' else 'higher authority'}, so they choose.", "pass"
+            text, why, main = "Next: pass it to the underwriter", f"{'Another broker sent this business too' if theirs['other_broker'] else 'The same broker sent this business before'}, and {theirs['ref']} is already with {'an underwriter' if theirs['status'] == 'underwriter' else 'higher authority'}, so they choose.", "pass"
         elif pair:  # one thing to do here, so nothing else competes with it
-            names = {"ask": "Not sure? Ask the broker for a signed letter", "decide": "Decide something else"}
+            names = {"ask": "Not sure? Ask the broker for a signed letter" if two else "Not sure? Ask the broker", "decide": "Decide something else"}
             actions_ = [(k, names[k]) for k, _ in actions_ if k in names]
-            text, why, main = "Next: choose a broker", "Two brokers sent this business. Both files are paused until you keep one." + (" The agents analyse this file only if you keep it." if s["stage"] == "hold" else ""), "choose"
+            if not two:
+                text, why, main = "Next: choose which file to go on with", "The same broker sent this business twice. Files that are only in the other one are copied to the file you keep, and the agents read them.", "choose"
+            else:
+                text, why, main = "Next: choose a broker", "Two brokers sent this business. Both files are paused until you keep one." + (" The agents analyse this file only if you keep it." if s["stage"] == "hold" else ""), "choose"
         elif can["decide"]:
             main = "decide"
             if over:
@@ -348,7 +353,7 @@ def next_step(user: dict, c: dict, can: dict, over: bool, same: list, links: lis
             text, why, main = "Next: ask the broker", "The message is drafted. Nothing is sent until you approve it." if draft else "Something is missing or does not add up.", "ask"
         else:
             text, why, main = "Next: pass it to an underwriter", f"{suggest} An underwriter decides.", "pass"
-        return {"text": text, "why": why, "main": main, "actions": actions_, "pair": pair}
+        return {"text": text, "why": why, "main": main, "actions": actions_, "pair": pair, "two": two}
     wait = {"assistant": "An assistant is getting this ready", "waiting_broker": "Waiting for the broker's reply", "underwriter": f"{s['owner']} is deciding", "referred": "A higher authority is deciding"}.get(s["status"])
     if wait and s["stage"] == "hold" and s["status"] == "assistant":
         return {"text": "Paused: an assistant must choose between two brokers", "why": "Both sent this business. The agents analyse only the one that is kept.", "main": None, "actions": []}

@@ -12,7 +12,7 @@
 <tr><td><a href="/s/{{ s.ref }}">{{ 'New submission' if s.insured == 'Reading…' else s.insured }}</a><small>{{ s.ref }}{% if s.state %} · {{ s.state }}{% endif %} · {{ s.received_at|ago }}</small></td>
 <td>{{ s.broker_name or s.broker_email }}</td>
 <td class="num">{{ s.tiv|money if s.tiv is not none else '–' }}</td>
-<td>{% if s.must_choose and s.status in ('assistant', 'waiting_broker', 'underwriter', 'referred') %}<b class="stop">Choose a broker first</b>{% elif s.recommended and s.status != 'preparing' and s.stage != 'hold' %}<span class="tag {{ s.recommended }}">{{ OUTCOME[s.recommended] }}</span>{% else %}–{% endif %}</td>
+<td>{% if s.must_choose and s.status in ('assistant', 'waiting_broker', 'underwriter', 'referred') %}<b class="stop">{{ 'Choose a broker first' if s.two_brokers else 'Sent twice: choose one' }}</b>{% elif s.recommended and s.status != 'preparing' and s.stage != 'hold' %}<span class="tag {{ s.recommended }}">{{ OUTCOME[s.recommended] }}</span>{% else %}–{% endif %}</td>
 <td>{% if s.status == 'preparing' %}–{% elif s.stops or s.checks %}{% if s.stops %}<b class="stop">{{ s.stops }} to settle</b>{% endif %}{% if s.stops and s.checks %}, {% endif %}{% if s.checks %}{{ s.checks }} to check{% endif %}{% else %}None{% endif %}{% if s.stage == 'failed' and not where %}<small class="stop">Agents stopped early</small>{% endif %}</td>
 {% if where %}<td>{% if s.status == 'preparing' %}<span class="working">{{ STAGE[s.stage] }}</span>{% else %}{{ STATUS[s.status] }}{% if s.owner and s.status == 'underwriter' %}<small>{{ s.owner }}</small>{% endif %}{% if s.stage == 'failed' %}<small class="stop">Agents stopped early</small>{% endif %}{% endif %}</td>{% endif %}
 <td class="day">{{ s.need_by or '–' }}</td>

@@ -5,16 +5,17 @@ submission:  read -> analyse -> review -> done       (or failed, which goes to a
              read -> hold -> analyse ...             (another broker sent the same business: a person chooses first)
 """
 import os
+import re
 from datetime import date, datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Callable
 
 from psycopg.types.json import Jsonb
 
-from . import agents, history, inbox, phishing, policy
+from . import agents, history, inbox, phishing, policy, replies
 from . import documents as docs
 from .db import audit, must, one, q, set_setting, setting, tx
 from .guide import classify, money, relevant
-from .rules import address_key, against_history, allowed_outcomes, check_rules, incurred, more_rules, name_key, relate, schedule_total, tax_key, tells_of_others, total_value
+from .rules import address_key, against_history, allowed_outcomes, check_rules, incurred, more_rules, name_key, relate, same_name, schedule_total, tax_key, tells_of_others, total_value
 
 LEASE = "4 minutes 50 seconds"  # just under the longest a request may run
 MAX_ATTEMPTS = 3
@@ -26,6 +27,7 @@ AGENT_STAGES = ("read", "analyse", "review")
 def tick() -> dict:
     """Do at most one piece of work. Every open page calls this, and so does the inbox webhook."""
     note = _sync_if_due()
+    _put_back_stranded()
     _apply_new_checks()
     if not agents.ready():
         return {"did": None, "note": "The agents are waiting for a Gemini key. New mail stays unread until it is added."}
@@ -39,11 +41,21 @@ def tick() -> dict:
     if email:
         return {"did": _guarded(lambda: screen(email["id"]), "emails", email), "note": note}
     sub = one(f"""update submissions set lease_until=now()+interval '{LEASE}', attempts=attempts+1 where id=(
-        select id from submissions where stage = any(%s) and (lease_until is null or lease_until < now()) order by id limit 1 for update skip locked) returning id, attempts, stage""", [list(AGENT_STAGES)])
+        select id from submissions where stage = any(%s) and (lease_until is null or lease_until < now()) order by id limit 1 for update skip locked) returning id, attempts, stage, round""", [list(AGENT_STAGES)])
     if sub:
         stage = {"read": read, "analyse": analyse, "review": review}[sub["stage"]]
         return {"did": _guarded(lambda: stage(sub["id"]), "submissions", sub), "note": note}
     return {"did": None, "note": note}
+
+
+def _put_back_stranded():
+    """An approved email always has a submission: both are saved together. Ones approved before that was true, whose submission
+    could not be saved, go back in line, or back to the person who released them."""
+    if os.environ.get("VERCEL_ENV") == "preview":
+        return
+    for m in q("""update emails set verdict=case verdict when 'clear' then 'pending' else 'held' end, attempts=0, lease_until=null
+            where verdict in ('clear','released') and submission_id is null and (lease_until is null or lease_until < now()) returning id"""):
+        audit("System", "Email put back in line", email=m["id"], detail={"why": "It was approved, but no submission had been saved for it."})
 
 
 CHECKS = "2027-01-01 each problem once"  # change this when the coded rules change, so that open submissions are checked again
@@ -98,25 +110,43 @@ def _sync_if_due() -> str:
     return ""
 
 
+class Overtaken(Exception):
+    """More files arrived while an agent was working, so its answer is about an older set of files and is not saved."""
+
+
+def _hold_still(c, sid: int, round: int, stage: str):
+    """Before a step saves anything: is the submission still where the step started? The row stays locked until the step is saved."""
+    if not one("select 1 from submissions where id=%s and round=%s and stage=%s for update", [sid, round, stage], c):
+        raise Overtaken
+
+
 def _guarded(work, table: str, row: dict) -> str:
     where = {"email": row["id"]} if table == "emails" else {"submission": row["id"]}
+    # A reply starts a new round, which another worker may already have taken. This job may only let go of its own round.
+    mine, me = ("id=%s", [row["id"]]) if table == "emails" else ("id=%s and round=%s", [row["id"], row["round"]])
     try:
         work()
-        q(f"update {table} set lease_until=null, attempts=0 where id=%s", [row["id"]])
+        q(f"update {table} set lease_until=null, attempts=0 where {mine}", me)
+        return "worked"
+    except Overtaken:
+        audit("System", "Step stopped: more files arrived", **where)
         return "worked"
     except agents.Paused as e:
-        q(f"update {table} set lease_until=null, attempts=attempts-1 where id=%s", [row["id"]])
+        q(f"update {table} set lease_until=null, attempts=attempts-1 where {mine}", me)
         set_setting("paused", {"until": (datetime.now(timezone.utc) + timedelta(seconds=60)).isoformat(), "why": str(e)})
         return "paused"
     except Exception as e:
         why = f"{type(e).__name__}: {e}"[:400]
-        q(f"update {table} set lease_until=null where id=%s", [row["id"]])
+        q(f"update {table} set lease_until=null where {mine}", me)
         audit("System", "Step failed", **where, detail={"attempt": row["attempts"], "why": why})
         if row["attempts"] >= MAX_ATTEMPTS:
             if table == "emails":
-                _hold(row["id"], None, extra={"level": "high", "id": "agent-failed", "title": "The Security agent could not finish", "detail": "Held because it could not be checked."})
+                checked = must("select opinion, source from emails where id=%s", [row["id"]])
+                _hold(row["id"], checked["opinion"], extra={"level": "high", "id": "not-opened", "title": "Could not be opened as a submission", "detail": "It passed the checks, but saving it failed each time. Release it to try again, or ask the sender to send it again."}
+                      if checked["opinion"] or checked["source"] == "upload" else {"level": "high", "id": "agent-failed", "title": "The Security agent could not finish", "detail": "Held because it could not be checked."})
             else:
-                q("update submissions set stage='failed', status='assistant', last_error=%s, prepared_at=coalesce(prepared_at,now()) where id=%s", [why, row["id"]])
+                if not one("update submissions set stage='failed', status='assistant', last_error=%s, prepared_at=coalesce(prepared_at,now()) where id=%s and round=%s returning id", [why, *me]):
+                    return "failed"  # a new round has started, with its own tries
                 recheck(row["id"])
                 audit("System", "Passed to a person unfinished", submission=row["id"], detail={"why": why})
         return "failed"
@@ -129,9 +159,9 @@ def screen(email_id: int):
     if m["source"] == "upload":  # a signed-in colleague wrote the message, so only the files need checking, and code has done that
         if phishing.must_hold(m["signals"]):
             return _hold(email_id, None)
-        q("update emails set verdict='clear', checked_at=now() where id=%s", [email_id])
+        accept(email_id)
         audit("System", "Files checked", email=email_id, detail={"why": "Added by a colleague, so the Security agent was not needed."})
-        return accept(email_id)
+        return
     if any(s["level"] == "critical" for s in m["signals"]):
         _hold(email_id, None)  # held at once; the agent's opinion below is only extra information for the person
         try:
@@ -140,11 +170,13 @@ def screen(email_id: int):
         except Exception:
             pass
         return
-    opinion = agents.security_agent(m, m["signals"], email_id).model_dump()
-    if opinion["verdict"] != "legitimate" or phishing.must_hold(m["signals"]):
-        return _hold(email_id, opinion)
-    q("update emails set verdict='clear', opinion=%s, checked_at=now() where id=%s", [Jsonb(opinion), email_id])
-    audit("Security agent", "Email cleared", email=email_id, detail={"why": opinion["why"]})
+    opinion = m["opinion"]  # already there if the email passed before, but its submission could not be saved
+    if not opinion:
+        opinion = agents.security_agent(m, m["signals"], email_id).model_dump()
+        if opinion["verdict"] != "legitimate" or phishing.must_hold(m["signals"]):
+            return _hold(email_id, opinion)
+        q("update emails set opinion=%s where id=%s", [Jsonb(opinion), email_id])
+        audit("Security agent", "Email cleared", email=email_id, detail={"why": opinion["why"]})
     accept(email_id)
 
 
@@ -157,15 +189,52 @@ def _hold(email_id: int, opinion: dict | None, extra: dict | None = None):
     audit("System" if extra or not opinion else "Security agent", "Email held", email=email_id, detail={"reasons": reasons})
 
 
-def accept(email_id: int, actor: Any = "System"):
-    """An email that passed (or that a person released) becomes a submission, or joins the one it answers."""
+def _other_business(thread: dict, parsed: list) -> str:
+    """The name on an attached application, if it is clearly for another business than the submission this email answers.
+    Brokers reply to an old message to send a new client. Two businesses must never share a file, so then it gets its own."""
+    names = [n for f, p in parsed if (n := docs.applicant(p, f["filename"]))]
+    known = [thread["insured"]] if thread["insured"] not in UNNAMED else []
+    ids = {tax_key(v["value"]) for v in [values_of(thread["id"]).get("tax_id")] if v} - {""}
+    for d in q("select id, filename from documents where submission_id=%s", [thread["id"]]):
+        pages = q("select text from document_pages where document_id=%s order by page", [d["id"]])
+        known += [n] if (n := docs.applicant({"pages": pages}, d["filename"])) else []
+    if not names or not known or any(name_key(n) and same_name(n, k) for n in names for k in known):
+        return ""
+    if ids & {tax_key(x) for _, p in parsed for pg in p["pages"] for x in TAX_ID.findall(pg["text"])}:  # one business under a new name
+        return ""
+    return names[0]
+
+
+def _only_thanks(m: dict, thread: dict) -> bool:
+    sent = q("select coalesce(final_subject,'') || E'\n' || coalesce(final_body,'') t from broker_requests where submission_id=%s and status<>'draft'", [thread["id"]])
+    mails = q("select body, html from emails where submission_id=%s", [thread["id"]])
+    earlier = "\n".join([x["t"] for x in sent] + [x["body"].strip() or phishing.html_to_text(x["html"]) for x in mails])
+    return replies.only_thanks(m, thread["status"] == "waiting_broker", earlier, thread["broker_name"])
+
+
+TAX_ID = re.compile(r"\b\d{2}-\d{7}\b")
+
+
+def accept(email_id: int, actor: Any = "System", approve: Callable | None = None):
+    """An email that passed (or that a person released) becomes a submission, or joins the one it answers.
+    The approval is saved together with the submission, never before it, so an email cannot get lost in between."""
     m = inbox.load(email_id)
     parsed = [(f, docs.parse(f["content"], f["mime"])) for f in m["files"]]
     thread = inbox.find_thread(m["subject"])
-    joins = thread and phishing.same_sender(thread["broker_email"], m["from_addr"]) and thread["status"] not in ("quoted", "declined", "closed")
+    only_thanks, joins, other = False, False, ""
+    if thread and phishing.same_sender(thread["broker_email"], m["from_addr"]):
+        only_thanks = m["source"] != "upload" and _only_thanks(m, thread)
+        other = _other_business(thread, parsed)
+        joins = not other and thread["status"] not in ("quoted", "declined", "closed")
     guide = must("select max(version) v from guide_versions")["v"]
     with tx() as c:
-        if thread and joins:
+        if approve:
+            approve(c)
+        else:
+            q("update emails set verdict='clear', checked_at=now() where id=%s", [email_id], c)
+        if thread and only_thanks:  # kept with the file, whatever its status, but there is nothing for the agents to read
+            sid = thread["id"]
+        elif thread and joins:
             sid = thread["id"]
             q("update submissions set round=round+1, stage='read', status='preparing', attempts=0, lease_until=null, guide_version=%s where id=%s", [guide, sid], c)
             q("update broker_requests set status='replied' where submission_id=%s and status='sent'", [sid], c)
@@ -178,8 +247,9 @@ def accept(email_id: int, actor: Any = "System"):
             q("update documents set submission_id=%s, readable=%s, flags=%s where id=%s", [sid, p["readable"], Jsonb(p["flags"]), f["id"]], c)
             for pg in p["pages"]:
                 q("insert into document_pages(document_id,page,label,text,cells) values (%s,%s,%s,%s,%s) on conflict do nothing",
-                  [f["id"], pg["page"], pg["label"], pg["text"].replace("\x00", ""), Jsonb(pg["cells"]) if pg.get("cells") else None], c)
-        audit(actor, "Reply added to submission" if joins else "Submission opened", submission=sid, email=email_id, detail={"files": len(parsed)}, c=c)
+                  [f["id"], pg["page"], pg["label"], pg["text"], Jsonb(pg["cells"]) if pg.get("cells") else None], c)
+        audit(actor, "Thank-you note kept: nothing new to read" if only_thanks else "Reply added to submission" if joins else "Submission opened", submission=sid, email=email_id,
+              detail={"files": len(parsed)} | ({"why": f"It used the reference {thread['ref']}, but the application is for {other}"} if thread and other else {}), c=c)
     return sid
 
 
@@ -196,7 +266,6 @@ def case_files(sid: int, content: bool = False) -> list[dict]:
 
 def _join_hidden(text: str, hidden: list[str]) -> str:
     """Hidden text can run over several lines. Put it back on one line so all of it is removed."""
-    import re
     for h in hidden:
         text = re.sub(r"\s+".join(map(re.escape, h.split())), lambda _: h, text)
     return text
@@ -261,8 +330,9 @@ def recheck_linked(sid: int):
 
 def waits_for_choice(sid: int) -> bool:
     """Did another broker send the same business, with no choice made yet? If an underwriter already has the other one,
-    this one is analysed after all, so that they can compare both."""
-    return any(o["relation"] == "duplicate" and o["sure"] and o["status"] in ("preparing", "assistant", "waiting_broker") for o in similar(sid))
+    this one is analysed after all, so that they can compare both. The same broker writing twice is no reason to wait:
+    the second email often holds what was missing."""
+    return any(o["relation"] == "duplicate" and o["sure"] and o["other_broker"] and o["status"] in ("preparing", "assistant", "waiting_broker") for o in similar(sid))
 
 
 def unopened_links(sid: int) -> list[str]:
@@ -348,6 +418,7 @@ def read(sid: int):
     d = agents.reader_agent(files, email, sid, s["round"])
     ids = {f["n"]: f["id"] for f in files}
     with tx() as c:
+        _hold_still(c, sid, s["round"], "read")
         keep = {r["field"] for r in q("select field from extracted_values where submission_id=%s and current and check_result='person'", [sid], c)}
         q("update extracted_values set current=false where submission_id=%s and current and check_result<>'person'", [sid], c)
         for v in d.values:
@@ -389,6 +460,9 @@ def _date(s) -> date | None:
 
 def _analyse(sid: int, earlier: tuple[dict, str] | None = None) -> agents.Analysis:
     s = must("select * from submissions where id=%s", [sid])
+    stage = "review" if earlier else "analyse"
+    if s["stage"] != stage:
+        raise Overtaken
     found, allowed, totals = rules_for(sid)
     files, email = case_files(sid, content=True), case_email(sid)
     clauses = clauses_of(s)
@@ -400,6 +474,7 @@ def _analyse(sid: int, earlier: tuple[dict, str] | None = None) -> agents.Analys
         return {"text": p.text, "clause": p.clause, "document_id": ids.get(p.document or 0), "page": p.page, "quote": p.quote, "email": p.document == 0,
                 "check": agents.check_source(files, email, p) if p.quote and p.document is not None else "none"}
     with tx() as c:
+        _hold_still(c, sid, s["round"], stage)
         q("delete from findings where submission_id=%s and round=%s and source in ('analyst','security') and resolved_at is null", [sid, s["round"]], c)
         for f in files:
             for flag in f["flags"]:
@@ -425,14 +500,17 @@ def _analyse(sid: int, earlier: tuple[dict, str] | None = None) -> agents.Analys
 
 
 def analyse(sid: int):
+    round = must("select round from submissions where id=%s", [sid])["round"]
     if waits_for_choice(sid):  # only the chosen one is worth the Analyst's and Reviewer's time. The other is closed
         with tx() as c:
+            _hold_still(c, sid, round, "analyse")
             q("update broker_requests set status='dropped' where submission_id=%s and status='draft'", [sid], c)
             q("update submissions set stage='hold', status='assistant', prepared_at=now(), last_error=null where id=%s", [sid], c)
             audit("System", "Waiting for a person to choose between two submissions", submission=sid, c=c)
         return
     _analyse(sid)
-    q("update submissions set stage='review' where id=%s", [sid])
+    if not one("update submissions set stage='review' where id=%s and round=%s and stage='analyse' returning id", [sid, round]):
+        raise Overtaken
 
 
 def review(sid: int):
@@ -444,6 +522,7 @@ def review(sid: int):
     r = agents.reviewer_agent(files, email, record_for(sid, s["round"]), rec["analysis"], [{k: f[k] for k in ("title", "detail", "clause")} for f in found], clauses, sid, s["round"])
     ids = {f["n"]: f["id"] for f in files}
     with tx() as c:
+        _hold_still(c, sid, s["round"], "review")
         q("delete from findings where submission_id=%s and round=%s and source='reviewer' and resolved_at is null", [sid, s["round"]], c)
         for x in r.challenges:
             ev = [{"text": x.quote, "document_id": ids.get(x.document or 0), "page": x.page, "quote": x.quote, "check": agents.check_source(files, email, x)}] if x.quote and x.document is not None else []
@@ -454,6 +533,8 @@ def review(sid: int):
         if again.outcome != rec["outcome"]:  # a complaint about the first outcome has been dealt with. The note and the run keep it on record
             q("delete from findings where submission_id=%s and round=%s and source='reviewer' and resolved_at is null and title = any(%s)", [sid, s["round"], [x.title[:160] for x in r.challenges if x.about == "recommendation"]])
     recheck(sid)  # another submission for the same business may have arrived while the agents were working
-    q("update recommendations set review_note=%s where id=(select max(id) from recommendations where submission_id=%s)", [r.note, sid])
-    q("update submissions set stage='done', status='assistant', prepared_at=now(), last_error=null where id=%s", [sid])
+    with tx() as c:
+        _hold_still(c, sid, s["round"], "review")
+        q("update recommendations set review_note=%s where id=(select max(id) from recommendations where submission_id=%s)", [r.note, sid], c)
+        q("update submissions set stage='done', status='assistant', prepared_at=now(), last_error=null where id=%s", [sid], c)
     audit("System", "Ready for an underwriting assistant", submission=sid, detail={"tiv": money(must("select tiv from submissions where id=%s", [sid])["tiv"])})
