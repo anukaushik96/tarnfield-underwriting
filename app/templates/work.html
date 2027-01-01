@@ -1,22 +1,25 @@
 {% extends "base.html" %}
 {% block title %}Work{% endblock %}
+{% block width %}wide{% endblock %}
+{% macro day(d) %}{{ d.strftime('%-d %b %Y') if d else '–' }}{% endmacro %}
 {% block main %}
 <h1>{{ 'All work' if user.role == 'super' else 'Your work' }}{% if user.role == 'assistant' %} <a class="button beside" href="/new">Add a submission</a>{% endif %}</h1>
 {% for title, hint, rows in groups %}{% if rows or loop.first %}
 <section class="queue">
 <h2>{{ title }} <span class="n">{{ rows|length }}</span></h2>{% if hint %}<p class="hint">{{ hint }}</p>{% endif %}
-{% if rows %}{% set where = user.role == 'super' or not loop.first %}
-<div class="scroll"><table class="list">
-<thead><tr><th>Business</th><th>Broker</th><th class="num">Insured value</th><th>Agents recommend</th><th>Open points</th>{% if where %}<th>Where it is</th>{% endif %}<th>Needed by</th><th>Cover starts</th></tr></thead>
+{% if rows %}
+<div class="scroll"><table class="list work">
+<thead><tr><th>Business</th><th>Received</th><th>Broker</th><th class="num">Insured value</th><th>Agents recommend</th><th>Open points</th><th>Status</th><th>Needed by</th><th>Cover starts</th></tr></thead>
 <tbody>{% for s in rows %}
-<tr><td><a href="/s/{{ s.ref }}">{{ 'New submission' if s.insured == 'Reading…' else s.insured }}</a><small>{{ s.ref }}{% if s.state %} · {{ s.state }}{% endif %} · {{ s.received_at|ago }}</small></td>
-<td>{{ s.broker_name or s.broker_email }}</td>
+<tr><td class="wrap"><a href="/s/{{ s.ref }}">{{ 'New submission' if s.insured == 'Reading…' else s.insured }}</a><small>{{ s.ref }}</small></td>
+<td class="day">{{ day(s.received_on) }}</td>
+<td class="wrap">{{ s.broker_name or s.broker_email }}</td>
 <td class="num">{{ s.tiv|money if s.tiv is not none else '–' }}</td>
-<td>{% if s.must_choose and s.status in ('assistant', 'waiting_broker', 'underwriter', 'referred') %}<b class="stop">{{ 'Choose a broker first' if s.two_brokers else 'Sent twice: choose one' }}</b>{% elif s.recommended and s.status != 'preparing' and s.stage != 'hold' %}<span class="tag {{ s.recommended }}">{{ OUTCOME[s.recommended] }}</span>{% else %}–{% endif %}</td>
-<td>{% if s.status == 'preparing' %}–{% elif s.stops or s.checks %}{% if s.stops %}<b class="stop">{{ s.stops }} to settle</b>{% endif %}{% if s.stops and s.checks %}, {% endif %}{% if s.checks %}{{ s.checks }} to check{% endif %}{% else %}None{% endif %}{% if s.stage == 'failed' and not where %}<small class="stop">Agents stopped early</small>{% endif %}</td>
-{% if where %}<td>{% if s.status == 'preparing' %}<span class="working">{{ STAGE[s.stage] }}</span>{% else %}{{ STATUS[s.status] }}{% if s.owner and s.status == 'underwriter' %}<small>{{ s.owner }}</small>{% endif %}{% if s.stage == 'failed' %}<small class="stop">Agents stopped early</small>{% endif %}{% endif %}</td>{% endif %}
-<td class="day">{{ s.need_by or '–' }}</td>
-<td class="day">{{ s.effective or '–' }}{% if s.effective and s.starts_in <= 14 and s.status not in ('quoted', 'declined', 'closed') %}<small class="stop">{{ 'Date has passed' if s.starts_in < 0 else 'Today' if s.starts_in == 0 else 'In ' ~ s.starts_in ~ (' day' if s.starts_in == 1 else ' days') }}</small>{% endif %}</td></tr>
+<td>{% if s.must_choose and s.status in ('assistant', 'waiting_broker', 'underwriter', 'referred') %}<span class="tag decline">{{ 'Choose a broker first' if s.two_brokers else 'Sent twice: choose one' }}</span>{% elif s.recommended and s.status != 'preparing' and s.stage != 'hold' %}<span class="tag {{ s.recommended }}">{{ OUTCOME[s.recommended] }}</span>{% else %}–{% endif %}</td>
+<td class="points">{% if s.status == 'preparing' or not (s.stops or s.checks) %}–{% else %}{% if s.stops %}<span class="stop">{{ s.stops }} blocking</span>{% endif %}{% if s.stops and s.checks %}<br>{% endif %}{% if s.checks %}{{ s.checks }} to review{% endif %}{% endif %}</td>
+<td>{% if s.status == 'preparing' %}<span class="working">{{ STATUS[s.status] }}</span><small>{{ {'read': 'Step 1 of 3', 'analyse': 'Step 2 of 3', 'review': 'Step 3 of 3'}.get(s.stage, STAGE[s.stage]) }}</small>{% else %}{{ STATUS[s.status] }}{% if s.owner and s.status == 'underwriter' %}<small>{{ s.owner }}</small>{% endif %}{% if s.stage == 'failed' %}<small class="stop">Agents stopped early</small>{% endif %}{% endif %}</td>
+<td class="day">{{ day(s.need_by) }}</td>
+<td class="day">{{ day(s.effective) }}{% if s.effective %}<small{% if s.starts_in <= 14 and s.status not in ('quoted', 'declined', 'closed') %} class="stop"{% endif %}>{{ 'today' if s.starts_in == 0 else ('in ' if s.starts_in > 0) ~ s.starts_in|abs ~ ' day' ~ ('' if s.starts_in|abs == 1 else 's') ~ (' ago' if s.starts_in < 0) }}</small>{% endif %}</td></tr>
 {% endfor %}</tbody></table></div>
 {% else %}<p class="empty">Nothing here.{% if loop.first and user.role == 'assistant' and address %} Send an email with documents to <b>{{ address }}</b>, or <a href="/new">add files by hand</a>.{% elif loop.first and user.role == 'super' %} <a href="/admin">Load the samples</a> to begin.{% endif %}</p>{% endif %}
 </section>
