@@ -133,27 +133,45 @@ def test_insights_compare_people_with_what_the_agents_really_said(world):
     assert must("select outcome from recommendations where submission_id=%s order by id desc", [loss["id"]])["outcome"] != "decline"
     actions.hand_over(maya, loss["ref"], tom["id"], "")
     actions.decide(tom, loss["ref"], "decline", REASON)  # a real disagreement still counts
-    assert "1 of 2" in page() and loss["ref"] in page() and cold["ref"] not in page()
+    opened = "".join(signed_in("Victor").get(f"/insights?show={x}").text for x in ("lenient", "cautious", "other"))
+    assert "1 of 2" in page() and loss["ref"] in opened and cold["ref"] not in opened
 
 
-def test_insights_show_how_far_the_reader_can_be_trusted(world):
+def test_insights_show_how_each_agent_is_doing(world):
     page = lambda: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", signed_in("Victor").get("/insights").text))
-    assert "Nothing read yet" in page()
-    load("01-clean-manufacturer", "02-missing-loss-runs")
+    assert page().count("– 0 of 0") == 4
+    load("01-clean-manufacturer", "02-missing-loss-runs", "11-phishing-lookalike")
     a, b = sub("01-clean-manufacturer"), sub("02-missing-loss-runs")
     q("delete from extracted_values")
     add = lambda s, field, check, n=1: [q("insert into extracted_values(submission_id,round,field,value,check_result) values (%s,1,%s,%s,%s)", [s["id"], field, None if check == "missing" else "5", check]) for _ in range(n)]
     add(a, "revenue", "verified", 6), add(a, "payroll", "image", 1), add(b, "employees", "unverified", 1)
     add(a, "signed_by", "missing", 2), add(b, "signed_by", "missing"), add(a, "need_by", "missing")
     text = page()
-    for line in ("Found in the document 75% 6 of 8", "a person compares it 12% 1 of 8", "could be wrong 12% 1 of 8", "Who signed the application 2 0"):
-        assert line in text, line
+    assert "75% 6 of 8" in text and "1 of them from scans" in text and "Who signed the application 100% 0%" in text
     assert "Date the broker needs" not in text  # not every broker gives one
+    assert "rejected – 0 of 0" in text  # nobody has judged the stopped email yet
+    actions.reject(person("Sam"), must("select id from emails where verdict='held'")["id"], "A copy of a broker's portal")
+    assert "rejected 100% 1 of 1" in page()
+    q("insert into recommendations(submission_id,round,outcome,summary,reasons_for,reasons_against,revised,guide_version) select submission_id,round,outcome,summary,reasons_for,reasons_against,true,guide_version from recommendations where submission_id=%s", [a["id"]])
+    assert "sent back to the Analyst 50% 1 of 2" in page()
     actions.take(person("Maya"), b["ref"])
     actions.correct(person("Maya"), b["ref"], "payroll", "900000", "Newer figure from the broker")
-    assert "Annual payroll 0 1" in page() and "Found in the document 75% 6 of 8" in page()
+    assert "Annual payroll 0% 50%" in page() and "75% 6 of 8" in page()
     add(a, "revenue", "verified", 400)
-    assert "Found in the document over 99% 406 of 408" in page() and "could be wrong under 1% 1 of 408" in page()
+    assert "over 99% 406 of 408" in page()
+
+
+def test_insights_time_people_until_the_broker_hears_from_us(world):
+    page = lambda: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", signed_in("Victor").get("/insights").text))
+    load("01-clean-manufacturer")
+    s, maya, tom = sub("01-clean-manufacturer"), person("Maya"), person("Tom")
+    assert "answer the broker –" in page() and "waiting more than" not in page()
+    q("update submissions set received_at=now()-interval '8 days' where id=%s", [s["id"]])
+    assert "1 waiting more than 3 working days" in page()
+    actions.hand_over(maya, s["ref"], tom["id"], "Please decide this one")
+    assert "answer the broker –" in page() and "1 waiting" in page()  # the broker still knows nothing
+    actions.decide(tom, s["ref"], "quote", REASON)
+    assert re.search(r"answer the broker \d+ s", page()) and "waiting more than" not in page()
 
 
 def test_disagreements_are_sorted_by_which_way_the_agents_were_wrong(world):
@@ -172,7 +190,7 @@ def test_disagreements_are_sorted_by_which_way_the_agents_were_wrong(world):
     refs = {"lenient": decided("08-large-explained-loss", "quote", tom, "decline"), "cautious": decided("04-excluded-operations", "decline", tom, "quote"), "other": decided("02-missing-loss-runs", "quote", tom, "return")}
     for show, ref in refs.items():
         assert listed(show) == {ref} and f'href="?show={show}#page"' in view()
-    assert listed() == set(refs.values()) == listed("made-up") and "0 of 3" in view()
+    assert listed() == set() == listed("made-up") and view().count("1 of 3") == 3 and "0 of 3" in view()  # the files show only once a row is chosen
     # Above Tom's limit he has to refer, whatever he thinks. That says nothing about the agents, but what Victor then decides does.
     big = decided("03-values-disagree", "quote", tom, "refer")
     assert "0 of 3" in view()
@@ -184,14 +202,15 @@ def test_disagreements_are_sorted_by_which_way_the_agents_were_wrong(world):
     assert "0 of 5" in view()
 
 
-def test_cleared_mail_is_not_counted_as_stopped(world):
+def test_cleared_mail_is_not_counted_as_rightly_stopped(world):
+    stopped = lambda: re.search(r"also rejected</td>.*?<small>(.*?)</small>", signed_in("Victor").get("/insights").text, re.S).group(1)  # type: ignore
     load("12-phishing-payment", "01-clean-manufacturer")
+    actions.reject(person("Sam"), must("select id from emails where verdict='held'")["id"], "A fake request for payment")
+    assert stopped() == "1 of 1"
     q("insert into emails(source,provider_id,from_addr,verdict,checked_at) values ('email','old-1','someone@gmail.com','clear',now())")
-    assert "1 of 3" in signed_in("Victor").get("/insights").text
     actions.reset_demo(person("Sam"))
     assert must("select verdict from emails where provider_id='old-1'")["verdict"] == "rejected"  # kept, so it is not fetched again
-    load("12-phishing-payment", "01-clean-manufacturer")
-    assert "1 of 2" in signed_in("Victor").get("/insights").text
+    assert stopped() == "0 of 0"
 
 
 def test_correction_reruns_the_rules_and_is_kept(world):

@@ -701,7 +701,8 @@ def test_loading_a_sample_twice_does_not_spoil_the_quality_page(world):
     load("01-clean-manufacturer")
     c = signed_in("Sam")
     assert only_one() and "Held by mistake" not in c.get("/admin/quality").text
-    assert "0 of 2" in signed_in("Victor").get("/insights").text  # no email was stopped as unsafe
+    actions.reject(person("Sam"), must("select id from emails where verdict='held'")["id"], "We already have this one")
+    assert "also rejected</td><td class=\"num\"><b>–</b>" in signed_in("Victor").get("/insights").text  # it was never stopped as unsafe
 
 
 SCHEDULE = sample("01-clean-manufacturer", "schedule_of_values.xlsx")

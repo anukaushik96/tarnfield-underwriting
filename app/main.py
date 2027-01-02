@@ -697,15 +697,15 @@ def insights(request: Request, user: Annotated[dict, role("authority", "super")]
     apart = f"(select d.*, {MATCH.removesuffix(' agreed')} matched, {WRONG} wrong, {SAID} recommended from decisions d) d"
     wrong = {r["wrong"]: r["n"] for r in q(f"select wrong, count(*) n from {apart} where not matched group by 1")}
     show = show if show in wrong else ""
-    diff = part(request, "page", wrong.get(show, sum(wrong.values())), lambda limit, offset: q(f"""select d.*, u.name, s.ref, s.insured from {apart} join users u on u.id=d.user_id join submissions s on s.id=d.submission_id
-              where not matched and (%s='' or wrong=%s) order by d.id desc limit %s offset %s""", [show, show, limit, offset]))
-    # When the broker first got an answer: a question from us, or the decision. The automatic receipt and passing the file to an underwriter are not answers.
-    # Days are working days in New York after the day it arrived. Public holidays are not known here.
-    days = lambda until: f"(select count(*) from generate_series((received_at at time zone 'America/New_York')::date + 1, ({until} at time zone 'America/New_York')::date, interval '1 day') d where extract(isodow from d) < 6)"
-    time = must(f"""select count(*) filter (where answered is not null and {days("answered")} <= {ANSWER_DAYS}) good, count(*) filter (where answered is null and status<>'closed' and {days("now()")} > {ANSWER_DAYS}) late,
-                           count(*) filter (where answered is not null or status<>'closed' and {days("now()")} > {ANSWER_DAYS}) n, percentile_cont(0.5) within group (order by extract(epoch from prepared_at-created)) ready
-                    from (select s.received_at, s.status, s.prepared_at, (select min(at) from audit_events a where a.submission_id=s.id) created,
-                          least((select min(sent_at) from broker_requests b where b.submission_id=s.id), (select min(created_at) from decisions d where d.submission_id=s.id and d.outcome in ('quote','decline'))) answered from submissions s) x""")
+    diff = part(request, "page", wrong.get(show, 0), lambda limit, offset: q(f"""select d.*, u.name, s.ref, s.insured from {apart} join users u on u.id=d.user_id join submissions s on s.id=d.submission_id
+              where not matched and wrong=%s order by d.id desc limit %s offset %s""", [show, limit, offset]))
+    # Agents: from arriving until the first time the file is ready. People: from then until the broker first gets an answer, which is a question from us or the decision.
+    # The automatic receipt and passing the file to an underwriter are not answers. Late: working days in New York after the day it arrived. Public holidays are not known here.
+    time = must("""select percentile_cont(0.5) within group (order by extract(epoch from ready-created)) agents, percentile_cont(0.5) within group (order by extract(epoch from answered-ready)) filter (where answered>=ready) people,
+                          count(*) filter (where ready is not null and answered is null and status<>'closed' and (select count(*) from generate_series((received_at at time zone 'America/New_York')::date + 1,
+                            (now() at time zone 'America/New_York')::date, interval '1 day') d where extract(isodow from d) < 6) > %s) late
+                   from (select s.received_at, s.status, (select min(at) from audit_events a where a.submission_id=s.id) created, (select min(at) from audit_events a where a.submission_id=s.id and a.action='Ready for an underwriting assistant') ready,
+                         least((select min(sent_at) from broker_requests b where b.submission_id=s.id), (select min(created_at) from decisions d where d.submission_id=s.id and d.outcome in ('quote','decline'))) answered from submissions s) x""", [ANSWER_DAYS])
     return page(request, "insights.html", user, judged=judged, diff=diff, wrong=wrong, show=show, time=time, days=ANSWER_DAYS,
                 mail=must("""select count(*) n, count(*) filter (where verdict='rejected') right_to, count(*) filter (where verdict='held') waiting from emails where checked_at is not null and verdict in ('held','released','rejected') and coalesce(reviewed_reason,'')<>%s
                              and not (score < 50 and (signals @> '[{"id": "unclear"}]' or signals @> '[{"id": "repeat"}]'))""", [actions.CLEARED]),
@@ -713,6 +713,7 @@ def insights(request: Request, user: Annotated[dict, role("authority", "super")]
                 read=must("""select count(*) n, count(*) filter (where check_result='verified') found, count(*) filter (where check_result='image') scan
                              from extracted_values where set_by is null and check_result<>'missing'"""),
                 review=must("select count(*) filter (where not revised) n, count(*) filter (where revised) back from recommendations"),
+                files=must("select count(distinct submission_id) n from extracted_values")["n"],
                 # In files, not rows, because a file can be read more than once. As on the case page, these two are fine to leave out.
                 fixes=q("""select field, count(distinct submission_id) filter (where set_by is null) missing, count(distinct submission_id) filter (where set_by is not null) corrected
                            from extracted_values where set_by is not null or check_result='missing' and field not in ('need_by','tax_id')
