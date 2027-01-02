@@ -473,6 +473,9 @@ def publish_guide(user: dict, form: dict, note: str) -> int:
     return v
 
 
+CLEARED = "Cleared by a demo reset"  # real mail keeps an empty row, so that it is not fetched again. Insights leaves these out
+
+
 def reset_demo(user: dict):
     """Clears submissions and mail so the demo can start fresh. People, limits, brokers and guides stay."""
     need(user, "super")
@@ -484,7 +487,7 @@ def reset_demo(user: dict):
         q("update emails set submission_id=null", [], c)
         q("delete from submissions", [], c)
         q("delete from businesses b where not exists (select 1 from past_records p where p.business_id=b.id)", [], c)  # what Tarnfield knew before the app stays
-        q("update emails set body='', html='', opinion=null, signals='[]', verdict='rejected', reviewed_reason='Cleared by a demo reset' where source='email'", [], c)
+        q("update emails set body='', html='', opinion=null, signals='[]', verdict='rejected', reviewed_reason=%s where source='email'", [CLEARED], c)
         q("delete from emails where source<>'email'", [], c)
         q("delete from policy_system_full.submissions", [], c)
         q("delete from policy_system_full.api_log", [], c)

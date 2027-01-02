@@ -116,6 +116,36 @@ def test_open_points_block_a_quote_until_settled(world):
     assert must("select agreed from decisions where submission_id=%s", [s["id"]])["agreed"] is False
 
 
+def test_insights_compare_people_with_what_the_agents_really_said(world):
+    load("05-above-authority", "08-large-explained-loss")
+    maya, elena, tom, victor = (person(n) for n in ("Maya", "Elena", "Tom", "Victor"))
+    cold, loss = sub("05-above-authority"), sub("08-large-explained-loss")
+    page = lambda: signed_in("Victor").get("/insights").text
+    actions.hand_over(maya, cold["ref"], elena["id"], "")
+    actions.decide(elena, cold["ref"], "refer", REASON)
+    assert must("select outcome from recommendations where submission_id=%s", [cold["id"]])["outcome"] == "refer" and "1 of 1" in page()
+    actions.decide(victor, cold["ref"], "quote", REASON)  # the agents never said how the referred file should end
+    assert "1 of 1" in page() and "No disagreements yet" in page()
+    record = signed_in("Victor").get(f"/s/{cold['ref']}/record").text
+    assert "Agreed with the agents" in record and "Differed from the agents" not in record
+    rows = signed_in("Victor").get("/records.csv").text.splitlines()
+    assert ",refer,True," in rows[1] and ",refer,," in rows[2]
+    assert must("select outcome from recommendations where submission_id=%s order by id desc", [loss["id"]])["outcome"] != "decline"
+    actions.hand_over(maya, loss["ref"], tom["id"], "")
+    actions.decide(tom, loss["ref"], "decline", REASON)  # a real disagreement still counts
+    assert "1 of 2" in page() and loss["ref"] in page() and cold["ref"] not in page()
+
+
+def test_cleared_mail_is_not_counted_as_stopped(world):
+    load("12-phishing-payment", "01-clean-manufacturer")
+    q("insert into emails(source,provider_id,from_addr,verdict,checked_at) values ('email','old-1','someone@gmail.com','clear',now())")
+    assert "1 of 3" in signed_in("Victor").get("/insights").text
+    actions.reset_demo(person("Sam"))
+    assert must("select verdict from emails where provider_id='old-1'")["verdict"] == "rejected"  # kept, so it is not fetched again
+    load("12-phishing-payment", "01-clean-manufacturer")
+    assert "1 of 2" in signed_in("Victor").get("/insights").text
+
+
 def test_correction_reruns_the_rules_and_is_kept(world):
     load("03-values-disagree")
     s = sub("03-values-disagree")
