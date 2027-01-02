@@ -41,16 +41,15 @@ flowchart LR
   A[Email arrives] --> B{Phishing checks<br/>code, then Security agent}
   B -- any doubt --> H[Held for a person]
   B -- clear --> C[Reader agent]
-  C --> V[Code checks every quote]
-  V -- mistakes --> C
-  V --> D[Analyst agent]
+  C <--> V[Code checks every quote]
+  C --> D[Analyst agent]
   D <--> T[Coded rules, policy system,<br/>earlier submissions]
   D --> E[Reviewer agent]
   E -- challenge --> D
   E --> F[Assistant]
   F -- asks --> K[Broker]
   F --> G[Underwriter]
-  G -- refers --> I[Higher authority]
+  G -- above limit --> I[Higher authority]
   G --> P[(Policy system)]
   I --> P
 ```
