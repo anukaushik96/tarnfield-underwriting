@@ -222,9 +222,15 @@ def signout(request: Request):
 
 # --- queues ------------------------------------------------------------------------------------------------------------
 
-# Did the person decide what the agents suggested? "Refer" is advice to the underwriter on where the file should go. Once it is referred,
-# the agents have said nothing about the final answer, so that decision is not compared with them. Select it after d.*, so that it replaces d.agreed.
-MATCH = "case when d.role='authority' and (select outcome from recommendations where id=d.recommendation_id)='refer' then null else d.agreed end agreed"
+ANSWER_DAYS = 3  # working days in which a broker should have a first answer
+# Did the person decide what the agents suggested? Two decisions are not compared, because neither is an opinion about the agents:
+# what higher authority does with a file the agents only said to refer, and a file an underwriter had to refer because they may not quote or decline it above their limit.
+# Select it after d.*, so that it replaces d.agreed.
+SAID = "(select outcome from recommendations where id=d.recommendation_id)"
+MATCH = f"""case when d.role='authority' and {SAID}='refer' then null
+    when d.outcome='refer' and {SAID} in ('quote','decline') and d.limit_at_time is not null and coalesce(d.tiv_at_time > d.limit_at_time, true) then null else d.agreed end agreed"""
+# Which way were the agents wrong? The first could mean a bad risk, the second lost business.
+WRONG = f"""case when {SAID}='quote' and d.outcome in ('decline','refer') then 'lenient' when {SAID} in ('decline','refer') and d.outcome='quote' then 'cautious' else 'other' end"""
 
 QUEUE = """select s.*, (s.received_at at time zone 'America/New_York')::date received_on, s.effective - (now() at time zone 'America/New_York')::date starts_in, u.name owner, h.name claimer, r.outcome recommended, r.summary,
     (select count(*) from findings f where f.submission_id=s.id and f.round=s.round and f.severity='stop' and f.resolved_at is null) stops,
@@ -686,18 +692,36 @@ def new_post(request: Request, user: Annotated[dict, role("assistant")], broker_
 # --- oversight ---------------------------------------------------------------------------------------------------------
 
 @app.get("/insights")
-def insights(request: Request, user: Annotated[dict, role("authority", "super")]):
-    judged = must(f"select count(*) n, count(*) filter (where agreed) agreed, count(*) filter (where not agreed) not_agreed from (select {MATCH} from decisions d) x where agreed is not null")
-    diff = part(request, "page", judged["not_agreed"], lambda limit, offset: q(f"""select * from (select d.*, {MATCH.removesuffix(" agreed")} matched, u.name, s.ref, s.insured, r.outcome recommended from decisions d join users u on u.id=d.user_id join submissions s on s.id=d.submission_id
-              left join recommendations r on r.id=d.recommendation_id) d where not matched order by id desc limit %s offset %s""", [limit, offset]))
-    t = must("""select percentile_cont(0.5) within group (order by extract(epoch from prepared_at-created)) prep, percentile_cont(0.5) within group (order by extract(epoch from first_response_at-created)) resp, count(*) n
-                from (select s.prepared_at, s.first_response_at, (select min(at) from audit_events a where a.submission_id=s.id) created from submissions s) x""")
-    return page(request, "insights.html", user, judged=judged, diff=diff, t=t,
-                mail=must("""select count(*) n, count(*) filter (where verdict in ('held','released','rejected') and checked_at is not null and not (score < 50 and (signals @> '[{"id": "unclear"}]' or signals @> '[{"id": "repeat"}]'))) stopped, count(*) filter (where verdict='released') released from emails
-                             where coalesce(reviewed_reason,'')<>%s""", [actions.CLEARED]),
-                fixes=q("select v.field, count(*) n from extracted_values v where v.set_by is not null group by 1 order by 2 desc, 1"),
-                checks=q("select check_result, count(*) n from extracted_values where set_by is null group by 1 order by 2 desc"),
-                runs=q("select agent, count(*) n, count(*) filter (where status='failed') failed, round(avg(extract(epoch from finished_at-started_at))) secs, sum(tokens_in) tin, sum(tokens_out) tout from agent_runs group by 1 order by min(id)"))
+def insights(request: Request, user: Annotated[dict, role("authority", "super")], show: str = ""):
+    judged = must(f"select count(*) n, count(*) filter (where agreed) agreed from (select {MATCH} from decisions d) x where agreed is not null")
+    apart = f"(select d.*, {MATCH.removesuffix(' agreed')} matched, {WRONG} wrong, {SAID} recommended from decisions d) d"
+    wrong = {r["wrong"]: r["n"] for r in q(f"select wrong, count(*) n from {apart} where not matched group by 1")}
+    show = show if show in wrong else ""
+    diff = part(request, "page", wrong.get(show, 0), lambda limit, offset: q(f"""select d.*, u.name, s.ref, s.insured from {apart} join users u on u.id=d.user_id join submissions s on s.id=d.submission_id
+              where not matched and wrong=%s order by d.id desc limit %s offset %s""", [show, limit, offset]))
+    # Agents: from arriving until the first time the file is ready. People: from then until the broker first gets an answer, which is a question from us or the decision.
+    # The automatic receipt and passing the file to an underwriter are not answers. Late: answered, or still waiting, more than this many working days in New York after the day it arrived. Public holidays are not known here.
+    time = must("""with seen as (select submission_id, min(at) created, min(at) filter (where action='Ready for an underwriting assistant') ready from audit_events where submission_id is not null group by 1),
+                        answers as (select submission_id, min(at) answered from (select submission_id, sent_at at from broker_requests where sent_at is not null
+                                    union all select submission_id, created_at from decisions where outcome in ('quote','decline')) x group by 1),
+                        cases as (select e.ready-e.created agents, a.answered-e.ready people, (s.received_at at time zone 'America/New_York')::date came, (coalesce(a.answered, now()) at time zone 'America/New_York')::date heard,
+                                         a.answered is not null or s.status<>'closed' counts from submissions s left join seen e on e.submission_id=s.id left join answers a on a.submission_id=s.id)
+                   select percentile_cont(0.5) within group (order by extract(epoch from agents)) agents, percentile_cont(0.5) within group (order by extract(epoch from people)) filter (where people>=interval '0') people,
+                          count(*) filter (where counts) n, count(*) filter (where counts and (select count(*) from generate_series(came + 1, heard, interval '1 day') d where extract(isodow from d) < 6) > %s) late from cases""", [ANSWER_DAYS])
+    return page(request, "insights.html", user, judged=judged, diff=diff, wrong=wrong, show=show, time=time, days=ANSWER_DAYS,
+                mail=must("""select count(*) n, count(*) filter (where verdict='rejected') right_to, count(*) filter (where verdict='held') waiting from emails where checked_at is not null and verdict in ('held','released','rejected') and coalesce(reviewed_reason,'')<>%s
+                             and not (score < 50 and (signals @> '[{"id": "unclear"}]' or signals @> '[{"id": "repeat"}]'))""", [actions.CLEARED]),
+                # Answers the Reader gave. A detail it did not find is not an answer, so it is counted by field below.
+                read=must("""select count(*) n, count(*) filter (where check_result='verified') found, count(*) filter (where check_result='image') scan
+                             from extracted_values where set_by is null and check_result<>'missing'"""),
+                review=must("select count(*) filter (where not revised) n, count(*) filter (where revised) back from recommendations"),
+                # Only for the super user, who runs the system.
+                runs=q("select agent, count(*) n, round(avg(extract(epoch from finished_at-started_at))) secs, sum(tokens_in) tin, sum(tokens_out) tout from agent_runs group by 1 order by min(id)") if user["role"] == "super" else None,
+                files=must("select count(distinct submission_id) n from extracted_values")["n"],
+                # In files, not rows, because a file can be read more than once. As on the case page, these two are fine to leave out.
+                fixes=q("""select field, count(distinct submission_id) filter (where set_by is null) missing, count(distinct submission_id) filter (where set_by is not null) corrected
+                           from extracted_values where set_by is not null or check_result='missing' and field not in ('need_by','tax_id')
+                           group by 1 order by count(distinct submission_id) desc, 1 limit 5"""))
 
 
 @app.get("/records")
