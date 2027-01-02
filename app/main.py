@@ -707,7 +707,8 @@ def insights(request: Request, user: Annotated[dict, role("authority", "super")]
                     from (select s.received_at, s.status, s.prepared_at, (select min(at) from audit_events a where a.submission_id=s.id) created,
                           least((select min(sent_at) from broker_requests b where b.submission_id=s.id), (select min(created_at) from decisions d where d.submission_id=s.id and d.outcome in ('quote','decline'))) answered from submissions s) x""")
     return page(request, "insights.html", user, judged=judged, diff=diff, wrong=wrong, show=show, time=time, days=ANSWER_DAYS,
-                mail=must("select count(*) n, count(*) filter (where verdict='rejected') right_to, count(*) filter (where verdict='held') waiting from emails where checked_at is not null and verdict in ('held','released','rejected') and coalesce(reviewed_reason,'')<>%s", [actions.CLEARED]),
+                mail=must("""select count(*) n, count(*) filter (where verdict='rejected') right_to, count(*) filter (where verdict='held') waiting from emails where checked_at is not null and verdict in ('held','released','rejected') and coalesce(reviewed_reason,'')<>%s
+                             and not (score < 50 and (signals @> '[{"id": "unclear"}]' or signals @> '[{"id": "repeat"}]'))""", [actions.CLEARED]),
                 # Answers the Reader gave. A detail it did not find is not an answer, so it is counted by field below.
                 read=must("""select count(*) n, count(*) filter (where check_result='verified') found, count(*) filter (where check_result='image') scan
                              from extracted_values where set_by is null and check_result<>'missing'"""),
