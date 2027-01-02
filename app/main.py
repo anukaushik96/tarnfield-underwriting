@@ -714,7 +714,7 @@ def insights(request: Request, user: Annotated[dict, role("authority", "super")]
                              from extracted_values where set_by is null and check_result<>'missing'"""),
                 review=must("select count(*) filter (where not revised) n, count(*) filter (where revised) back from recommendations"),
                 # Only for the super user, who runs the system.
-                runs=q("select agent, count(*) n, count(*) filter (where status='failed') failed, round(avg(extract(epoch from finished_at-started_at))) secs, sum(tokens_in) tin, sum(tokens_out) tout from agent_runs group by 1 order by min(id)") if user["role"] == "super" else None,
+                runs=q("select agent, count(*) n, round(avg(extract(epoch from finished_at-started_at))) secs, sum(tokens_in) tin, sum(tokens_out) tout from agent_runs group by 1 order by min(id)") if user["role"] == "super" else None,
                 files=must("select count(distinct submission_id) n from extracted_values")["n"],
                 # In files, not rows, because a file can be read more than once. As on the case page, these two are fine to leave out.
                 fixes=q("""select field, count(distinct submission_id) filter (where set_by is null) missing, count(distinct submission_id) filter (where set_by is not null) corrected
