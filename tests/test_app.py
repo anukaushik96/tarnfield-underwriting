@@ -177,12 +177,28 @@ def test_insights_time_people_until_the_broker_hears_from_us(world):
     assert "3 working days 0 of 1" in page()
 
 
+@pytest.mark.parametrize("came, answered, late", [
+    ("2026-06-01 10:00", "2026-06-04 23:00", 0),  # Monday to Thursday: three working days
+    ("2026-06-01 10:00", "2026-06-05 01:00", 1),  # Friday
+    ("2026-06-04 10:00", "2026-06-09 10:00", 0),  # Thursday to Tuesday, over a weekend
+    ("2026-06-06 10:00", "2026-06-10 10:00", 0),  # came on a Saturday, so Monday is the first day
+    ("2026-06-06 10:00", "2026-06-11 10:00", 1),
+])
+def test_late_answers_are_counted_in_working_days(world, came, answered, late):
+    load("01-clean-manufacturer")
+    s = sub("01-clean-manufacturer")
+    q("update submissions set received_at=%s::timestamp at time zone 'America/New_York' where id=%s", [came, s["id"]])
+    q("insert into broker_requests(submission_id,round,draft_subject,draft_body,status,sent_at) values (%s,1,'','','sent',%s::timestamp at time zone 'America/New_York')", [s["id"], answered])
+    assert f"<dd>{late}<small>of 1</small></dd>" in signed_in("Victor").get("/insights").text
+
+
 def test_disagreements_are_sorted_by_which_way_the_agents_were_wrong(world):
-    load("08-large-explained-loss", "05-above-authority", "04-excluded-operations", "02-missing-loss-runs", "03-values-disagree")
+    load("08-large-explained-loss", "05-above-authority", "04-excluded-operations", "02-missing-loss-runs", "03-values-disagree", "09-poor-scan")
     maya, tom, elena, victor = (person(n) for n in ("Maya", "Tom", "Elena", "Victor"))
 
-    def decided(key, said, who, outcome):
+    def decided(key, said, who, outcome, tiv=None):
         s = sub(key)
+        q("update submissions set tiv=coalesce(%s,tiv) where id=%s", [tiv, s["id"]])
         q("update recommendations set outcome=%s where submission_id=%s", [said, s["id"]])
         q("update findings set resolved_at=now(), resolved_by=%s, resolution='Settled for this test' where submission_id=%s and resolved_at is null", [maya["id"], s["id"]])
         actions.hand_over(maya, s["ref"], who["id"], "Please decide this one")
@@ -203,6 +219,9 @@ def test_disagreements_are_sorted_by_which_way_the_agents_were_wrong(world):
     # Referring a file within your limit, when the agents said quote, is a real disagreement.
     decided("05-above-authority", "quote", elena, "refer")
     assert "0 of 5" in view()
+    # Above his limit Tom can still send a file back, so referring it when the agents said to ask the broker is his choice.
+    refs["asked"] = decided("09-poor-scan", "ask_broker", tom, "refer", tiv=20_000_000)
+    assert "0 of 6" in view() and listed("other") == {refs["other"], refs["asked"]}
 
 
 def test_cleared_mail_is_not_counted_as_rightly_stopped(world):

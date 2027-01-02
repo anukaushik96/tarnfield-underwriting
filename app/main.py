@@ -224,11 +224,11 @@ def signout(request: Request):
 
 ANSWER_DAYS = 3  # working days in which a broker should have a first answer
 # Did the person decide what the agents suggested? Two decisions are not compared, because neither is an opinion about the agents:
-# what higher authority does with a file the agents only said to refer, and a file an underwriter had to refer because it is above their limit.
+# what higher authority does with a file the agents only said to refer, and a file an underwriter had to refer because they may not quote or decline it above their limit.
 # Select it after d.*, so that it replaces d.agreed.
 SAID = "(select outcome from recommendations where id=d.recommendation_id)"
 MATCH = f"""case when d.role='authority' and {SAID}='refer' then null
-    when d.outcome='refer' and {SAID}<>'refer' and d.limit_at_time is not null and coalesce(d.tiv_at_time > d.limit_at_time, true) then null else d.agreed end agreed"""
+    when d.outcome='refer' and {SAID} in ('quote','decline') and d.limit_at_time is not null and coalesce(d.tiv_at_time > d.limit_at_time, true) then null else d.agreed end agreed"""
 # Which way were the agents wrong? The first could mean a bad risk, the second lost business.
 WRONG = f"""case when {SAID}='quote' and d.outcome in ('decline','refer') then 'lenient' when {SAID} in ('decline','refer') and d.outcome='quote' then 'cautious' else 'other' end"""
 
@@ -701,11 +701,13 @@ def insights(request: Request, user: Annotated[dict, role("authority", "super")]
               where not matched and wrong=%s order by d.id desc limit %s offset %s""", [show, limit, offset]))
     # Agents: from arriving until the first time the file is ready. People: from then until the broker first gets an answer, which is a question from us or the decision.
     # The automatic receipt and passing the file to an underwriter are not answers. Late: answered, or still waiting, more than this many working days in New York after the day it arrived. Public holidays are not known here.
-    time = must("""select percentile_cont(0.5) within group (order by extract(epoch from ready-created)) agents, percentile_cont(0.5) within group (order by extract(epoch from answered-ready)) filter (where answered>=ready) people,
-                          count(*) filter (where answered is not null or status<>'closed') n, count(*) filter (where (answered is not null or status<>'closed') and (select count(*) from generate_series((received_at at time zone 'America/New_York')::date + 1,
-                            (coalesce(answered, now()) at time zone 'America/New_York')::date, interval '1 day') d where extract(isodow from d) < 6) > %s) late
-                   from (select s.received_at, s.status, (select min(at) from audit_events a where a.submission_id=s.id) created, (select min(at) from audit_events a where a.submission_id=s.id and a.action='Ready for an underwriting assistant') ready,
-                         least((select min(sent_at) from broker_requests b where b.submission_id=s.id), (select min(created_at) from decisions d where d.submission_id=s.id and d.outcome in ('quote','decline'))) answered from submissions s) x""", [ANSWER_DAYS])
+    time = must("""with seen as (select submission_id, min(at) created, min(at) filter (where action='Ready for an underwriting assistant') ready from audit_events where submission_id is not null group by 1),
+                        answers as (select submission_id, min(at) answered from (select submission_id, sent_at at from broker_requests where sent_at is not null
+                                    union all select submission_id, created_at from decisions where outcome in ('quote','decline')) x group by 1),
+                        cases as (select e.ready-e.created agents, a.answered-e.ready people, (s.received_at at time zone 'America/New_York')::date came, (coalesce(a.answered, now()) at time zone 'America/New_York')::date heard,
+                                         a.answered is not null or s.status<>'closed' counts from submissions s left join seen e on e.submission_id=s.id left join answers a on a.submission_id=s.id)
+                   select percentile_cont(0.5) within group (order by extract(epoch from agents)) agents, percentile_cont(0.5) within group (order by extract(epoch from people)) filter (where people>=interval '0') people,
+                          count(*) filter (where counts) n, count(*) filter (where counts and (select count(*) from generate_series(came + 1, heard, interval '1 day') d where extract(isodow from d) < 6) > %s) late from cases""", [ANSWER_DAYS])
     return page(request, "insights.html", user, judged=judged, diff=diff, wrong=wrong, show=show, time=time, days=ANSWER_DAYS,
                 mail=must("""select count(*) n, count(*) filter (where verdict='rejected') right_to, count(*) filter (where verdict='held') waiting from emails where checked_at is not null and verdict in ('held','released','rejected') and coalesce(reviewed_reason,'')<>%s
                              and not (score < 50 and (signals @> '[{"id": "unclear"}]' or signals @> '[{"id": "repeat"}]'))""", [actions.CLEARED]),
