@@ -147,6 +147,7 @@ def test_insights_show_how_each_agent_is_doing(world):
     add(a, "revenue", "verified", 6), add(a, "payroll", "image", 1), add(b, "employees", "unverified", 1)
     add(a, "signed_by", "missing", 2), add(b, "signed_by", "missing"), add(a, "need_by", "missing")
     text = page()
+    assert "Tokens read" not in text and "Tokens read" in signed_in("Sam").get("/insights").text  # only for whoever runs the system
     assert "75% 6 of 8" in text and "1 of them from scans" in text and "Who signed the application 100% 0%" in text
     assert "Date the broker needs" not in text  # not every broker gives one
     assert "rejected – 0 of 0" in text  # nobody has judged the stopped email yet
@@ -165,13 +166,15 @@ def test_insights_time_people_until_the_broker_hears_from_us(world):
     page = lambda: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", signed_in("Victor").get("/insights").text))
     load("01-clean-manufacturer")
     s, maya, tom = sub("01-clean-manufacturer"), person("Maya"), person("Tom")
-    assert "answer the broker –" in page() and "waiting more than" not in page()
+    assert "answer the broker –" in page() and "3 working days 0 of 1" in page()
     q("update submissions set received_at=now()-interval '8 days' where id=%s", [s["id"]])
-    assert "1 waiting more than 3 working days" in page()
+    assert "3 working days 1 of 1" in page()
     actions.hand_over(maya, s["ref"], tom["id"], "Please decide this one")
-    assert "answer the broker –" in page() and "1 waiting" in page()  # the broker still knows nothing
+    assert "answer the broker –" in page() and "3 working days 1 of 1" in page()  # the broker still knows nothing
     actions.decide(tom, s["ref"], "quote", REASON)
-    assert re.search(r"answer the broker \d+ s", page()) and "waiting more than" not in page()
+    assert re.search(r"answer the broker \d+ s", page()) and "3 working days 1 of 1" in page()  # answered, but late
+    q("update submissions set received_at=now() where id=%s", [s["id"]])
+    assert "3 working days 0 of 1" in page()
 
 
 def test_disagreements_are_sorted_by_which_way_the_agents_were_wrong(world):
