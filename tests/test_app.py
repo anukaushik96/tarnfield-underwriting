@@ -136,6 +136,26 @@ def test_insights_compare_people_with_what_the_agents_really_said(world):
     assert "1 of 2" in page() and loss["ref"] in page() and cold["ref"] not in page()
 
 
+def test_insights_show_how_far_the_reader_can_be_trusted(world):
+    page = lambda: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", signed_in("Victor").get("/insights").text))
+    assert "Nothing read yet" in page()
+    load("01-clean-manufacturer", "02-missing-loss-runs")
+    a, b = sub("01-clean-manufacturer"), sub("02-missing-loss-runs")
+    q("delete from extracted_values")
+    add = lambda s, field, check, n=1: [q("insert into extracted_values(submission_id,round,field,value,check_result) values (%s,1,%s,%s,%s)", [s["id"], field, None if check == "missing" else "5", check]) for _ in range(n)]
+    add(a, "revenue", "verified", 6), add(a, "payroll", "image", 1), add(b, "employees", "unverified", 1)
+    add(a, "signed_by", "missing", 2), add(b, "signed_by", "missing"), add(a, "need_by", "missing")
+    text = page()
+    for line in ("Found in the document 75% 6 of 8", "a person compares it 12% 1 of 8", "could be wrong 12% 1 of 8", "Who signed the application 2 0"):
+        assert line in text, line
+    assert "Date the broker needs" not in text  # not every broker gives one
+    actions.take(person("Maya"), b["ref"])
+    actions.correct(person("Maya"), b["ref"], "payroll", "900000", "Newer figure from the broker")
+    assert "Annual payroll 0 1" in page() and "Found in the document 75% 6 of 8" in page()
+    add(a, "revenue", "verified", 400)
+    assert "Found in the document over 99% 406 of 408" in page() and "could be wrong under 1% 1 of 408" in page()
+
+
 def test_disagreements_are_sorted_by_which_way_the_agents_were_wrong(world):
     load("08-large-explained-loss", "05-above-authority", "04-excluded-operations", "02-missing-loss-runs", "03-values-disagree")
     maya, tom, elena, victor = (person(n) for n in ("Maya", "Tom", "Elena", "Victor"))

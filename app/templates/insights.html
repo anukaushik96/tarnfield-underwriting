@@ -3,18 +3,22 @@
 {% block title %}Insights{% endblock %}
 {% block main %}
 {% macro mins(x) %}{% if x is none %}–{% elif x < 90 %}{{ x|round|int }} s{% else %}{{ (x / 60)|round|int }} min{% endif %}{% endmacro %}
+{% macro pct(x, n) %}{% if not n %}–{% elif 0 < x / n < 0.01 %}under 1%{% elif 0.99 < x / n < 1 %}over 99%{% else %}{{ (100 * x / n)|round|int }}%{% endif %}{% endmacro %}
 <h1>Insights</h1>
-<p class="lead">How often people and agents reach the same answer, and where they do not. See also the <a href="/admin/quality">agent tests</a> and the <a href="/policy-system" target="_blank" rel="noopener">policy system stand-in</a>.</p>
+<p class="lead">Do brokers get an answer in time, and can we rely on the agents?</p>
 <dl class="numbers">
-<div><dt>Decisions matching the agents</dt><dd>{{ judged.agreed }} of {{ judged.n }}</dd></div>
-<div><dt>Typical time until ready for a person</dt><dd>{{ mins(t.prep) }}</dd></div>
-<div><dt>Typical time until a person acts</dt><dd>{{ mins(t.resp) }}</dd></div>
-<div><dt>Emails stopped by the checks</dt><dd>{{ mail.stopped }} of {{ mail.n }}</dd></div></dl>
-<section id="page"><h2>Where a person disagreed</h2>
+<div><dt>Brokers answered within {{ days }} working days</dt><dd>{{ pct(time.good, time.n) }}<small>{{ time.good }} of {{ time.n }}</small></dd></div>
+<div><dt>Late and still waiting</dt><dd>{{ time.late }}</dd></div>
+<div><dt>Agents have a file ready in</dt><dd>{{ mins(time.ready) }}</dd></div></dl>
+<section><h2>How each agent is doing</h2><div class="scroll"><table class="list agents"><thead><tr><th>Agent</th><th>Measure</th><th class="num">Result</th><th>How to read it</th></tr></thead><tbody>{% for name, what, x, n, read in (
+('Security', 'Emails it stopped that a person also rejected', mail.right_to, mail.n - mail.waiting, 'If low, good brokers are being stopped.'),
+('Reader', 'Details found word for word in the documents', read.found, read.n, 'If low, people have more to check by hand.' ~ (' ' ~ read.scan ~ ' came from scans, which only a person can compare.' if read.scan else '')),
+('Analyst', 'Recommendations people agreed with', judged.agreed, judged.n, 'If low, read the disagreements below. If always 100%, check that people still read the files.'),
+('Reviewer', 'Recommendations it sent back to the Analyst', review.back, review.n, 'If always 0%, it may be agreeing too easily.')) %}<tr><td><b>{{ name }}</b></td><td>{{ what }}</td><td class="num"><b>{{ pct(x, n) }}</b><small>{{ x }} of {{ n }}</small></td><td>{{ read }}</td></tr>{% endfor %}</tbody></table></div></section>
+<section id="page"><h2>Where people disagreed with the agents</h2>
 {% if wrong %}<table class="list small wrong"><tbody>{% for k, name, what in (('lenient', 'Too lenient', 'Agents said quote. The person declined or referred.'), ('cautious', 'Too cautious', 'Agents said decline or refer. The person approved a quote.'), ('other', 'Other', 'For example, the person wanted more from the broker.')) %}<tr{% if show == k %} aria-current="true"{% endif %}><td>{% if wrong[k] %}<a href="?show={{ k }}#page">{{ name }}</a>{% else %}{{ name }}{% endif %}</td><td>{{ what }}</td><td class="num">{{ wrong[k] or 0 }}</td></tr>{% endfor %}</tbody></table>
 {% if show %}<p><a href="/insights#page">Show all</a></p>{% endif %}{% endif %}
-{% if diff.rows %}<div class="scroll"><table class="list"><thead><tr><th>Business</th><th>Agents said</th><th>Person decided</th><th>Why</th></tr></thead><tbody>{% for d in diff.rows %}<tr><td><a href="/s/{{ d.ref }}">{{ d.insured }}</a><small>{{ d.ref }}</small></td><td>{{ OUTCOME[d.recommended] }}</td><td>{{ OUTCOME[d.outcome] }}<small>{{ d.name }}</small></td><td>{{ d.reason }}</td></tr>{% endfor %}</tbody></table></div>{{ turn(diff, 'where a person disagreed') }}{% else %}<p class="empty">No disagreements yet. If this stays empty, check that people are still reading the files.</p>{% endif %}</section>
-<div class="two"><section><h2>Details people corrected</h2>{% if fixes %}<table class="list small"><tbody>{% for f in fixes %}<tr><td>{{ FIELDS[f.field] }}</td><td class="num">{{ f.n }}</td></tr>{% endfor %}</tbody></table>{% else %}<p class="empty">None yet.</p>{% endif %}</section>
-<section><h2>How well sources matched</h2>{% if checks %}<table class="list small"><tbody>{% for f in checks %}<tr><td>{{ CHECK[f.check_result] }}</td><td class="num">{{ f.n }}</td></tr>{% endfor %}</tbody></table>{% else %}<p class="empty">Nothing read yet.</p>{% endif %}</section></div>
-<section><h2>Agent runs</h2>{% if runs %}<div class="scroll"><table class="list small"><thead><tr><th>Agent</th><th class="num">Runs</th><th class="num">Failed or moved to another model</th><th class="num">Average time</th><th class="num">Tokens read</th><th class="num">Tokens written</th></tr></thead><tbody>{% for r in runs %}<tr><td>{{ r.agent }}</td><td class="num">{{ r.n }}</td><td class="num">{{ r.failed }}</td><td class="num">{{ r.secs if r.secs is not none else '–' }} s</td><td class="num">{{ '{:,}'.format(r.tin or 0) }}</td><td class="num">{{ '{:,}'.format(r.tout or 0) }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="empty">No runs yet.</p>{% endif %}</section>
+{% if diff.rows %}<div class="scroll"><table class="list"><thead><tr><th>Business</th><th>Agents said</th><th>Person decided</th><th>Why</th></tr></thead><tbody>{% for d in diff.rows %}<tr><td><a href="/s/{{ d.ref }}">{{ d.insured }}</a><small>{{ d.ref }}</small></td><td>{{ OUTCOME[d.recommended] }}</td><td>{{ OUTCOME[d.outcome] }}<small>{{ d.name }}</small></td><td>{{ d.reason }}</td></tr>{% endfor %}</tbody></table></div>{{ turn(diff, 'where a person disagreed') }}{% else %}<p class="empty">No disagreements yet.</p>{% endif %}</section>
+<section><h2>Details that most often need a person</h2>{% if fixes %}<table class="list small wrong"><thead><tr><th>Detail</th><th class="num">Not found</th><th class="num">Corrected</th></tr></thead><tbody>{% for f in fixes %}<tr><td>{{ FIELDS[f.field].split(' (')[0].split(', as ')[0].split(', in ')[0].split(', only')[0] }}</td><td class="num">{{ f.missing }}</td><td class="num">{{ f.corrected }}</td></tr>{% endfor %}</tbody></table>{% else %}<p class="empty">None yet.</p>{% endif %}</section>
+<p class="hint">See also the <a href="/admin/quality">agent tests</a> and the <a href="/policy-system" target="_blank" rel="noopener">policy system stand-in</a>.</p>
 {% endblock %}
