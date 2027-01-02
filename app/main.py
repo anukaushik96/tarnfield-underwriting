@@ -222,6 +222,10 @@ def signout(request: Request):
 
 # --- queues ------------------------------------------------------------------------------------------------------------
 
+# Did the person decide what the agents suggested? "Refer" is advice to the underwriter on where the file should go. Once it is referred,
+# the agents have said nothing about the final answer, so that decision is not compared with them. Select it after d.*, so that it replaces d.agreed.
+MATCH = "case when d.role='authority' and (select outcome from recommendations where id=d.recommendation_id)='refer' then null else d.agreed end agreed"
+
 QUEUE = """select s.*, (s.received_at at time zone 'America/New_York')::date received_on, s.effective - (now() at time zone 'America/New_York')::date starts_in, u.name owner, h.name claimer, r.outcome recommended, r.summary,
     (select count(*) from findings f where f.submission_id=s.id and f.round=s.round and f.severity='stop' and f.resolved_at is null) stops,
     (select count(*) from findings f where f.submission_id=s.id and f.round=s.round and f.severity='check' and f.resolved_at is null) checks,
@@ -309,7 +313,7 @@ def case(ref: str) -> dict:
         "rec": one("select * from recommendations where submission_id=%s order by id desc limit 1", [sid]),
         "first_rec": one("select * from recommendations where submission_id=%s and round=%s order by id limit 1", [sid, s["round"]]),
         "requests": q("select * from broker_requests where submission_id=%s order by id", [sid]),
-        "decisions": q("select d.*, u.name from decisions d join users u on u.id=d.user_id where submission_id=%s order by d.id", [sid]),
+        "decisions": q(f"select d.*, {MATCH}, u.name from decisions d join users u on u.id=d.user_id where submission_id=%s order by d.id", [sid]),
         "events": q("select * from audit_events where submission_id=%s or (email_id in (select id from emails where submission_id=%s)) order by id", [sid, sid]),
         "emails": q("select * from emails where submission_id=%s order by id", [sid]),
         "runs": q("select * from agent_runs where submission_id=%s or (email_id in (select id from emails where submission_id=%s)) order by id", [sid, sid]),
@@ -683,13 +687,14 @@ def new_post(request: Request, user: Annotated[dict, role("assistant")], broker_
 
 @app.get("/insights")
 def insights(request: Request, user: Annotated[dict, role("authority", "super")]):
-    judged = must("select count(*) n, count(*) filter (where agreed) agreed, count(*) filter (where not agreed) not_agreed from decisions where agreed is not null")
-    diff = part(request, "page", judged["not_agreed"], lambda limit, offset: q("""select d.*, u.name, s.ref, s.insured, r.outcome recommended from decisions d join users u on u.id=d.user_id join submissions s on s.id=d.submission_id
-              left join recommendations r on r.id=d.recommendation_id where not d.agreed order by d.id desc limit %s offset %s""", [limit, offset]))
+    judged = must(f"select count(*) n, count(*) filter (where agreed) agreed, count(*) filter (where not agreed) not_agreed from (select {MATCH} from decisions d) x where agreed is not null")
+    diff = part(request, "page", judged["not_agreed"], lambda limit, offset: q(f"""select * from (select d.*, {MATCH.removesuffix(" agreed")} matched, u.name, s.ref, s.insured, r.outcome recommended from decisions d join users u on u.id=d.user_id join submissions s on s.id=d.submission_id
+              left join recommendations r on r.id=d.recommendation_id) d where not matched order by id desc limit %s offset %s""", [limit, offset]))
     t = must("""select percentile_cont(0.5) within group (order by extract(epoch from prepared_at-created)) prep, percentile_cont(0.5) within group (order by extract(epoch from first_response_at-created)) resp, count(*) n
                 from (select s.prepared_at, s.first_response_at, (select min(at) from audit_events a where a.submission_id=s.id) created from submissions s) x""")
     return page(request, "insights.html", user, judged=judged, diff=diff, t=t,
-                mail=must("""select count(*) n, count(*) filter (where verdict in ('held','released','rejected') and checked_at is not null and not (score < 50 and (signals @> '[{"id": "unclear"}]' or signals @> '[{"id": "repeat"}]'))) stopped, count(*) filter (where verdict='released') released from emails"""),
+                mail=must("""select count(*) n, count(*) filter (where verdict in ('held','released','rejected') and checked_at is not null and not (score < 50 and (signals @> '[{"id": "unclear"}]' or signals @> '[{"id": "repeat"}]'))) stopped, count(*) filter (where verdict='released') released from emails
+                             where coalesce(reviewed_reason,'')<>%s""", [actions.CLEARED]),
                 fixes=q("select v.field, count(*) n from extracted_values v where v.set_by is not null group by 1 order by 2 desc, 1"),
                 checks=q("select check_result, count(*) n from extracted_values where set_by is null group by 1 order by 2 desc"),
                 runs=q("select agent, count(*) n, count(*) filter (where status='failed') failed, round(avg(extract(epoch from finished_at-started_at))) secs, sum(tokens_in) tin, sum(tokens_out) tout from agent_runs group by 1 order by min(id)"))
@@ -712,7 +717,7 @@ def records_csv(user: Annotated[dict, role("authority", "super")]):
     out = io.StringIO()
     w = csv.writer(out)
     w.writerow(["reference", "insured", "decision", "decided by", "role", "limit then", "insured value then", "agents recommended", "agreed", "reason", "guide version", "time (UTC)"])
-    for d in q("select d.*, u.name, s.ref, s.insured, r.outcome rec from decisions d join users u on u.id=d.user_id join submissions s on s.id=d.submission_id left join recommendations r on r.id=d.recommendation_id order by d.id"):
+    for d in q(f"select d.*, {MATCH}, u.name, s.ref, s.insured, r.outcome rec from decisions d join users u on u.id=d.user_id join submissions s on s.id=d.submission_id left join recommendations r on r.id=d.recommendation_id order by d.id"):
         row = [d["ref"], d["insured"], d["outcome"], d["name"], d["role"], d["limit_at_time"], d["tiv_at_time"], d["rec"], d["agreed"], d["reason"], d["guide_version"], d["created_at"].isoformat()]
         w.writerow(["'" + str(x) if str(x)[:1] in "=+-@" and str(x) else x for x in row])  # stop spreadsheets running text as formulas
     audit(user, "Decisions exported")
