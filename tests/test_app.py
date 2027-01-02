@@ -136,6 +136,34 @@ def test_insights_compare_people_with_what_the_agents_really_said(world):
     assert "1 of 2" in page() and loss["ref"] in page() and cold["ref"] not in page()
 
 
+def test_disagreements_are_sorted_by_which_way_the_agents_were_wrong(world):
+    load("08-large-explained-loss", "05-above-authority", "04-excluded-operations", "02-missing-loss-runs", "03-values-disagree")
+    maya, tom, elena, victor = (person(n) for n in ("Maya", "Tom", "Elena", "Victor"))
+
+    def decided(key, said, who, outcome):
+        s = sub(key)
+        q("update recommendations set outcome=%s where submission_id=%s", [said, s["id"]])
+        q("update findings set resolved_at=now(), resolved_by=%s, resolution='Settled for this test' where submission_id=%s and resolved_at is null", [maya["id"], s["id"]])
+        actions.hand_over(maya, s["ref"], who["id"], "Please decide this one")
+        actions.decide(who, s["ref"], outcome, REASON)
+        return s["ref"]
+    view = lambda show="": signed_in("Victor").get(f"/insights?show={show}").text
+    listed = lambda show="": {r for r in refs.values() if f'href="/s/{r}"' in view(show)}
+    refs = {"lenient": decided("08-large-explained-loss", "quote", tom, "decline"), "cautious": decided("04-excluded-operations", "decline", tom, "quote"), "other": decided("02-missing-loss-runs", "quote", tom, "return")}
+    for show, ref in refs.items():
+        assert listed(show) == {ref} and f'href="?show={show}#page"' in view()
+    assert listed() == set(refs.values()) == listed("made-up") and "0 of 3" in view()
+    # Above Tom's limit he has to refer, whatever he thinks. That says nothing about the agents, but what Victor then decides does.
+    big = decided("03-values-disagree", "quote", tom, "refer")
+    assert "0 of 3" in view()
+    actions.decide(victor, big, "decline", REASON)
+    refs["big"] = big
+    assert "0 of 4" in view() and listed("lenient") == {refs["lenient"], big}
+    # Referring a file within your limit, when the agents said quote, is a real disagreement.
+    decided("05-above-authority", "quote", elena, "refer")
+    assert "0 of 5" in view()
+
+
 def test_cleared_mail_is_not_counted_as_stopped(world):
     load("12-phishing-payment", "01-clean-manufacturer")
     q("insert into emails(source,provider_id,from_addr,verdict,checked_at) values ('email','old-1','someone@gmail.com','clear',now())")

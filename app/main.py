@@ -222,9 +222,14 @@ def signout(request: Request):
 
 # --- queues ------------------------------------------------------------------------------------------------------------
 
-# Did the person decide what the agents suggested? "Refer" is advice to the underwriter on where the file should go. Once it is referred,
-# the agents have said nothing about the final answer, so that decision is not compared with them. Select it after d.*, so that it replaces d.agreed.
-MATCH = "case when d.role='authority' and (select outcome from recommendations where id=d.recommendation_id)='refer' then null else d.agreed end agreed"
+# Did the person decide what the agents suggested? Two decisions are not compared, because neither is an opinion about the agents:
+# what higher authority does with a file the agents only said to refer, and a file an underwriter had to refer because it is above their limit.
+# Select it after d.*, so that it replaces d.agreed.
+SAID = "(select outcome from recommendations where id=d.recommendation_id)"
+MATCH = f"""case when d.role='authority' and {SAID}='refer' then null
+    when d.outcome='refer' and {SAID}<>'refer' and d.limit_at_time is not null and coalesce(d.tiv_at_time > d.limit_at_time, true) then null else d.agreed end agreed"""
+# Which way were the agents wrong? The first could mean a bad risk, the second lost business.
+WRONG = f"""case when {SAID}='quote' and d.outcome in ('decline','refer') then 'lenient' when {SAID} in ('decline','refer') and d.outcome='quote' then 'cautious' else 'other' end"""
 
 QUEUE = """select s.*, (s.received_at at time zone 'America/New_York')::date received_on, s.effective - (now() at time zone 'America/New_York')::date starts_in, u.name owner, h.name claimer, r.outcome recommended, r.summary,
     (select count(*) from findings f where f.submission_id=s.id and f.round=s.round and f.severity='stop' and f.resolved_at is null) stops,
@@ -686,13 +691,16 @@ def new_post(request: Request, user: Annotated[dict, role("assistant")], broker_
 # --- oversight ---------------------------------------------------------------------------------------------------------
 
 @app.get("/insights")
-def insights(request: Request, user: Annotated[dict, role("authority", "super")]):
-    judged = must(f"select count(*) n, count(*) filter (where agreed) agreed, count(*) filter (where not agreed) not_agreed from (select {MATCH} from decisions d) x where agreed is not null")
-    diff = part(request, "page", judged["not_agreed"], lambda limit, offset: q(f"""select * from (select d.*, {MATCH.removesuffix(" agreed")} matched, u.name, s.ref, s.insured, r.outcome recommended from decisions d join users u on u.id=d.user_id join submissions s on s.id=d.submission_id
-              left join recommendations r on r.id=d.recommendation_id) d where not matched order by id desc limit %s offset %s""", [limit, offset]))
+def insights(request: Request, user: Annotated[dict, role("authority", "super")], show: str = ""):
+    judged = must(f"select count(*) n, count(*) filter (where agreed) agreed from (select {MATCH} from decisions d) x where agreed is not null")
+    apart = f"(select d.*, {MATCH.removesuffix(' agreed')} matched, {WRONG} wrong, {SAID} recommended from decisions d) d"
+    wrong = {r["wrong"]: r["n"] for r in q(f"select wrong, count(*) n from {apart} where not matched group by 1")}
+    show = show if show in wrong else ""
+    diff = part(request, "page", wrong.get(show, sum(wrong.values())), lambda limit, offset: q(f"""select d.*, u.name, s.ref, s.insured from {apart} join users u on u.id=d.user_id join submissions s on s.id=d.submission_id
+              where not matched and (%s='' or wrong=%s) order by d.id desc limit %s offset %s""", [show, show, limit, offset]))
     t = must("""select percentile_cont(0.5) within group (order by extract(epoch from prepared_at-created)) prep, percentile_cont(0.5) within group (order by extract(epoch from first_response_at-created)) resp, count(*) n
                 from (select s.prepared_at, s.first_response_at, (select min(at) from audit_events a where a.submission_id=s.id) created from submissions s) x""")
-    return page(request, "insights.html", user, judged=judged, diff=diff, t=t,
+    return page(request, "insights.html", user, judged=judged, diff=diff, wrong=wrong, show=show, t=t,
                 mail=must("""select count(*) n, count(*) filter (where verdict in ('held','released','rejected') and checked_at is not null and not (score < 50 and (signals @> '[{"id": "unclear"}]' or signals @> '[{"id": "repeat"}]'))) stopped, count(*) filter (where verdict='released') released from emails
                              where coalesce(reviewed_reason,'')<>%s""", [actions.CLEARED]),
                 fixes=q("select v.field, count(*) n from extracted_values v where v.set_by is not null group by 1 order by 2 desc, 1"),
